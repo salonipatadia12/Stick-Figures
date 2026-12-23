@@ -438,7 +438,7 @@ def create_app(settings: Settings | None = None, service: core.Service | None = 
     async def w_files(request: Request, job_id: int):
         if not worker_ok(request):
             return worker_denied()
-        with service.engine.connect() as conn:
+        with service.engine.begin() as conn:
             job = service._running_mac_job(conn, job_id)
         slug = job['slug']
         llm = job['kind'] in core.LLM_KINDS               # a Mac pitch/script: only its cache/ files come up

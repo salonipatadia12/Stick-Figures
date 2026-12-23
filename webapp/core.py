@@ -272,7 +272,7 @@ class Service:
                 if j['kind'] in mac and j['attempts'] < self.settings.max_attempts:
                     conn.execute(update(J).where(and_(J.c.id == j['id'], J.c.status == 'running')).values(
                         status='queued', lease_until=None,
-                        progress=dict(stage='queued', pct=0, at=db.iso(t),
+                        progress=dict(stage='queued', pct=0, at=db.iso(t), lease_expired=True,
                                       message=f'The Mac stopped answering; queued again (attempt {j["attempts"]} of '
                                               f'{self.settings.max_attempts} used)')))
                     conn.execute(update(W).where(W.c.busy_job_id == j['id']).values(busy_job_id=None))
@@ -284,6 +284,9 @@ class Service:
                     why = (f'The {j["kind"]} step stopped before it finished. Paid steps are never retried on their '
                            'own: press Retry to run it again.')
                 self._fail_job(conn, j, why)
+                if j['kind'] in mac:
+                    conn.execute(update(J).where(J.c.id == j['id']).values(
+                        progress=dict(stage='failed', pct=0, at=db.iso(t), lease_expired=True, message=why)))
                 failed.append(j['slug'])
         for slug in failed:
             self.after_step(slug)
@@ -328,12 +331,33 @@ class Service:
             raise NotFound(job_id)
         return dict(j)
 
+    def _take_back(self, conn, j):
+        """A Mac job whose lease ran out while the Mac slept (2026-12: jobs re-queued during sleep, then the finished
+        result was refused and the job ran again from the start, three times): when the Mac reports on it again and
+        nobody has claimed it since (still queued, or failed only because the Mac stopped answering), it is the Mac's
+        again: running, a fresh lease, the attempt count unchanged."""
+        if j['kind'] not in self.mac_kinds or j['status'] not in ('queued', 'failed'):
+            return j
+        if not (j.get('progress') or {}).get('lease_expired'):
+            return j
+        t = db.now()
+        res = conn.execute(update(J).where(and_(J.c.id == j['id'], J.c.status == j['status'])).values(
+            status='running', error=None, finished_at=None,
+            lease_until=t + dt.timedelta(minutes=self.settings.mac_lease_minutes),
+            progress=dict(stage='running', pct=0, at=db.iso(t), message='The Mac is back; carrying on')))
+        if res.rowcount == 1:
+            conn.execute(update(E).where(E.c.slug == j['slug']).values(state=KIND_STATE[j['kind']], error=None,
+                                                                      waiting=None, updated_at=t))
+            conn.execute(update(W).where(W.c.id == 1).values(busy_job_id=j['id']))
+        return conn.execute(select(J).where(J.c.id == j['id'])).mappings().first()
+
     def _running_mac_job(self, conn, job_id):
         j = conn.execute(select(J).where(J.c.id == job_id)).mappings().first()
         if not j:
             raise NotFound(job_id)
         if j['kind'] not in self.mac_kinds:
             raise GateError(f'job {job_id} is not a Mac job')
+        j = self._take_back(conn, dict(j))
         if j['status'] != 'running':
             raise GateError(f'job {job_id} is {j["status"]}, not running (its lease may have run out)')
         return dict(j)
@@ -350,6 +374,7 @@ class Service:
             j = conn.execute(select(J).where(J.c.id == job_id)).mappings().first()
             if not j:
                 raise NotFound(job_id)
+            j = self._take_back(conn, dict(j))
             if j['status'] != 'running':
                 raise GateError(f'job {job_id} is {j["status"]}, not running')
             conn.execute(update(J).where(J.c.id == job_id).values(progress=prog,

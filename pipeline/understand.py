@@ -94,11 +94,75 @@ def clean(data: dict, topic: str) -> dict:
         title = q.rstrip('?')[:60]                     # the typed text, as typed, is never the title
     claims = [' '.join(str(c).split()) for c in (data.get('claims') or []) if str(c).strip()][:4]
     subjects = [s.strip().lower() for s in (data.get('myth_subjects') or []) if str(s).strip()][:3]
+    core = core_text(data.get('core_answer'))
+    subjects = true_myth_subjects(subjects, core, str(data.get('angle') or ''))
     return dict(question=q if q.endswith('?') else q.rstrip('.') + '?', title=title, slug=slug_for(title), claims=claims,
                 misconception=' '.join(str(data.get('misconception') or '').split()),
                 angle=' '.join(str(data.get('angle') or '').split()), myth_subjects=subjects,
-                core_answer=core_text(data.get('core_answer')), about_history=data.get('about_history') is True,
+                core_answer=core, about_history=data.get('about_history') is True,
                 source='model', version=UNDERSTAND_VERSION, topic=topic)
+
+
+NEGATION = set("not no never instead rather than without isn't aren't doesn't don't wasn't weren't nor".split())
+
+
+def _forms(w: str) -> set:
+    """A word and its plain forms (nerves -> nerve, nerv; forming -> form; bodies -> body), to match across them."""
+    w = w.lower()
+    out = {w}
+    for suf, add in (('ies', 'y'), ('es', ''), ('s', ''), ('ing', ''), ('ed', ''), ('ing', 'e'), ('ed', 'e')):
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            out.add(w[:-len(suf)] + add)
+    return out
+
+
+def _same(a: str, b: str) -> bool:
+    return bool(_forms(a) & _forms(b))
+
+
+def affirmed(word: str, text: str) -> bool:
+    """`word` (stemmed) appears in `text` outside a negation ("not from dinosaurs", "rather than dinosaurs" do not
+    count): the text says the thing IS part of the answer."""
+    toks = re.findall(r"[a-z']+", str(text or '').lower())
+    for k, t in enumerate(toks):
+        if _same(t, word) and not NEGATION & set(toks[max(0, k - 4):k]):
+            return True
+    return False
+
+
+def true_myth_subjects(subjects, core: str, angle: str = '') -> list:
+    """Picture subjects of the myth, minus those the true answer is about (2026-12-22 painkillers: the 9B listed
+    "nerves" and "brain" for a "magic" misconception, and every nerve and brain picture got a MYTH tag). A subject the
+    core answer or the true angle names (outside a "not X") is the truth, not the myth. The question is not used: a
+    question often states the myth ("Is oil made from dinosaurs?")."""
+    out = []
+    for s in subjects:
+        words = [w for w in re.findall(r"[a-z]+", s.lower()) if w not in STOP]
+        if words and any(affirmed(w, core) or affirmed(w, angle) for w in words):
+            continue
+        out.append(s)
+    return out
+
+
+TOPIC_STOP = STOP | set('your you yours their they them there here really actually exactly just much many very '
+                        'some thing things know knows make makes work works happen happens'.split())
+
+
+def dropped_words(topic: str, question: str) -> list:
+    """Key words of the typed topic that the written question lost (2026-12-22: "How do painkillers know where your
+    pain is?" became "How does the body signal specific locations of pain to the brain?" and the video never said
+    painkillers). A word counts as kept when a question word is close to it (typos: "comig" ~ "coming"); only long
+    words (7+ letters, usually the subject: painkillers, photosynthesis) must be kept."""
+    import difflib
+    q = re.findall(r"[a-z]+", str(question or '').lower())
+    lost = []
+    for w in re.findall(r"[a-z]+", str(topic or '').lower()):
+        if len(w) < 7 or w in TOPIC_STOP or w.endswith(('ly', 'ful', 'ous', 'less')):   # adjectives/adverbs may go
+            continue
+        if not any(_same(x, w) or x.startswith(w[:6]) or w.startswith(x[:6]) and len(x) >= 6
+                   or difflib.SequenceMatcher(None, x, w).ratio() >= 0.8 for x in q):
+            lost.append(w)
+    return lost
 
 
 def core_text(text) -> str:
@@ -128,7 +192,25 @@ def interpret(topic: str, cache=None, ledger=None, generate=None) -> dict:
         out = fallback(topic)
         out['note'] = f'the local model did not answer ({type(e).__name__}); the topic is used as typed, tidied'
         return out
-    return clean(data, topic)
+    out = clean(data, topic)
+    lost = dropped_words(topic, out['question'])
+    if lost:                                          # the question drifted off the topic: ask once more, then keep
+        try:                                          # the typed question itself
+            again = generate(SYSTEM, f'Typed topic: {topic}\nThe question must stay about what was typed: keep '
+                                     + ', '.join(f'"{w}"' for w in lost) + ' in the question and in the core answer.',
+                             SCHEMA)
+            if isinstance(again, dict) and str(again.get('question') or '').strip():
+                out2 = clean(again, topic)
+                if not dropped_words(topic, out2['question']):
+                    out2['note'] = f'question asked again: the first one dropped {", ".join(lost)}'
+                    return out2
+        except Exception:
+            pass
+        out['question'] = fallback(topic)['question']
+        out['note'] = f'the written question dropped {", ".join(lost)}; the typed question is used'
+        if dropped_words(topic, out['core_answer']):
+            out['core_answer'] = ''                   # answered a different question: written from the facts later
+    return out
 
 
 def verify(interp: dict, facts: list, cache=None, ledger=None, generate=None) -> list:

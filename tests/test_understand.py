@@ -48,6 +48,53 @@ class Interpret(unittest.TestCase):
         self.assertIn('did not answer', out['note'])
 
 
+PAIN = 'How do painkillers know where your pain is?'
+DRIFTED = dict(question='How does the body signal specific locations of pain to the brain?', title='Pain Signals',
+               claims=[], misconception='People believe the brain magically detects pain.',
+               angle='Nerve endings send signals to the spinal cord and the brain map.',
+               myth_subjects=['nerves', 'brain'],
+               core_answer='Pain signals travel along nerve pathways that map to their origin.')
+ON_TOPIC = dict(DRIFTED, question='How do painkillers know where your pain is?',
+                core_answer='Painkillers spread through the whole body and only change what happens where pain is made.')
+
+
+class StaysOnTheTypedQuestion(unittest.TestCase):
+    """2026-12-22: the painkillers video answered how the body locates pain and never said painkillers; its facts
+    (nerves, brain) were listed as the myth and stamped MYTH on screen."""
+
+    def test_a_question_that_drops_the_subject_is_asked_again(self):
+        answers = [DRIFTED, ON_TOPIC]
+        asked = []
+        out = understand.interpret(PAIN, generate=lambda s, u, sc: asked.append(u) or answers.pop(0))
+        self.assertEqual(len(asked), 2)
+        self.assertIn('"painkillers"', asked[1])
+        self.assertIn('painkillers', out['question'].lower())
+        self.assertIn('Painkillers', out['core_answer'])
+
+    def test_twice_off_topic_keeps_the_typed_question(self):
+        out = understand.interpret(PAIN, generate=lambda s, u, sc: DRIFTED)
+        self.assertEqual(out['question'], 'How do painkillers know where your pain is?')
+        self.assertEqual(out['core_answer'], '')                 # it answered another question: written from facts
+        self.assertIn('painkillers', out['note'])
+
+    def test_a_rewording_that_keeps_the_subject_is_one_call(self):
+        calls = []
+        understand.interpret(TYPED, generate=lambda s, u, sc: calls.append(u) or HEARD)
+        self.assertEqual(len(calls), 1)
+        for typed, q in [('why compound interest is so powerful', 'Why does compound interest grow money so fast?'),
+                         ('why do we yawn when others yawn', 'Why is yawning contagious?'),
+                         ('why glass is secretly a liquid', 'Is glass actually a liquid?')]:
+            self.assertEqual(understand.dropped_words(typed, q), [], typed)
+
+    def test_the_truth_is_never_a_myth_subject(self):
+        out = understand.interpret(PAIN, generate=lambda s, u, sc: ON_TOPIC)
+        self.assertEqual(out['myth_subjects'], [])               # nerves and brain are the answer, not the myth
+        self.assertEqual(understand.true_myth_subjects(['dinosaur'], 'Crude oil forms from plankton, not dinosaurs.'),
+                         ['dinosaur'])
+        self.assertEqual(understand.true_myth_subjects(['dinosaurs'], 'Oil forms from buried plankton.',
+                                                       'Oil comes from sea life rather than dinosaurs.'), ['dinosaurs'])
+
+
 class Verify(unittest.TestCase):
     def test_each_claim_gets_a_verdict_from_the_cited_facts(self):
         interp = understand.clean(HEARD, TYPED)

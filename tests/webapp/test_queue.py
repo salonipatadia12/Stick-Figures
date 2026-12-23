@@ -40,9 +40,6 @@ class LeaseTest(unittest.TestCase):
                 self.assertEqual(d['job']['status'], 'queued')
                 self.assertEqual(d['state'], 'painting')
                 self.assertIn('queued again', d['job']['progress']['message'])
-                # a late report from the old claim is refused
-                r = h.w('post', f'/api/worker/jobs/{job["job_id"]}/progress', json=dict(stage='x', pct=1, message='m'))
-                self.assertEqual(r.status_code, 409)
                 again = h.claim()
                 self.assertEqual(again['job_id'], job['job_id'])
                 self.assertEqual(job_row(h, job['job_id'])['attempts'], attempt + 1)
@@ -54,6 +51,50 @@ class LeaseTest(unittest.TestCase):
             self.assertIsNone(h.claim())
             self.assertEqual(h.client.post(f'/api/episodes/{slug}/retry', json={}).status_code, 200)
             self.assertEqual(h.claim()['job_id'], job['job_id'])
+
+    def test_a_mac_that_wakes_up_takes_its_job_back(self):
+        """2026-12: the Mac slept mid-job, the lease ran out, the finished result was refused and the job ran again
+        from the start (three times). A report on a job nobody has claimed since now takes it back."""
+        with Harness() as h:
+            h.login()
+            slug = to_painting(h)
+            job = h.claim()
+            jid = job['job_id']
+            expire(h, jid)
+            self.assertEqual(h.detail(slug)['job']['status'], 'queued')
+            r = h.w('post', f'/api/worker/jobs/{jid}/progress', json=dict(stage='x', pct=50, message='awake'))
+            self.assertEqual(r.status_code, 200)
+            row = job_row(h, jid)
+            self.assertEqual(row['status'], 'running')
+            self.assertEqual(row['attempts'], 1)                      # no new attempt counted
+            self.assertGreater(row['lease_until'], db.now() + dt.timedelta(minutes=14))
+            self.assertEqual(h.detail(slug)['state'], 'painting')
+            self.assertIsNone(h.claim())                              # nothing to claim: the Mac has it
+
+    def test_a_late_result_after_three_expiries_is_kept(self):
+        with Harness() as h:
+            h.login()
+            slug = to_painting(h)
+            job = h.claim()
+            jid = job['job_id']
+            for _ in range(2):
+                expire(h, jid); h.detail(slug); h.claim()
+            expire(h, jid)
+            self.assertEqual(h.detail(slug)['state'], 'failed')
+            r = h.w('post', f'/api/worker/jobs/{jid}/progress', json=dict(stage='x', pct=90, message='awake'))
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(job_row(h, jid)['status'], 'running')
+            self.assertNotEqual(h.detail(slug)['state'], 'failed')
+
+    def test_a_job_failed_by_the_mac_itself_is_not_taken_back(self):
+        with Harness() as h:
+            h.login()
+            slug = to_painting(h)
+            jid = h.claim()['job_id']
+            h.w('post', f'/api/worker/jobs/{jid}/fail', json=dict(error='boom'))
+            r = h.w('post', f'/api/worker/jobs/{jid}/progress', json=dict(stage='x', pct=1, message='m'))
+            self.assertEqual(r.status_code, 409)
+            self.assertEqual(h.detail(slug)['state'], 'failed')
 
     def test_an_expired_paid_step_fails_and_is_never_rerun_on_its_own(self):
         with Harness() as h:
