@@ -303,6 +303,16 @@ def importance(text: str, spec: dict, ep_data: dict | None = None) -> tuple:
     return (bool(MYTH_MARK.search(t)), key, is_ost, shared, len(t))
 
 
+def research_term(word: str, ep_data: dict) -> bool:
+    """A word of 7+ letters the research itself uses (a fact's claim or quote): a technical term ("branchial") that a
+    plainer word would make wrong ("throat hearts", 2026-12-23 octopuses)."""
+    w = str(word or '').lower().strip(".,!?;:'\"")
+    if len(w) < 7:
+        return False
+    text = ' '.join(f"{s.get('claim', '')} {s.get('quote', '')}" for s in ep_data.get('sources') or []).lower()
+    return bool(re.search(rf"\b{re.escape(w)}\b", text))
+
+
 def diagnose(report: dict, tl: dict, ep_data: dict, repairs: dict) -> list:
     """One action per failed thing: dict(check, beat, cause, fix, hint) where hint is the change to the beat's hints
     (None when there is no automatic fix; `fix` then says what to do by hand)."""
@@ -323,6 +333,10 @@ def diagnose(report: dict, tl: dict, ep_data: dict, repairs: dict) -> list:
         elif beat and w.lower() not in (h.get('respelled') or {}) and w.lower() not in FILLERS:
             actions.append(dict(check='words', beat=beat, cause=f'"{w}" was still not heard after the beat was voiced again',
                                 fix=f'give "{w}" a respelling for the voice and voice {beat} again', hint=dict(respell=w)))
+        elif beat and research_term(w, ep_data):
+            actions.append(dict(check='words', beat=beat, cause=f'"{w}" was still not heard after the beat was voiced again',
+                                fix=f'kept: "{w}" is the research\'s own word, and a plainer one would change the fact',
+                                hint=None))
         elif beat and w.lower() not in swapped and w.lower() not in {x.lower() for x in swapped.values()}:
             actions.append(dict(check='words', beat=beat, cause=f'"{w}" was still not heard after the beat was voiced again',
                                 fix=f'say a plainer word for "{w}" and voice {beat} again', hint=dict(swap_word=w)))

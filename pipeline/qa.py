@@ -228,7 +228,12 @@ def canonical(words: list) -> list:
     return _join_numbers([(p, n) for n, w in enumerate(words) for p in _raw_pieces(w)])
 
 
-def words_check(script_words: list, heard: list) -> dict:
+def _lexicon() -> dict:
+    from . import pronounce
+    return pronounce.load()
+
+
+def words_check(script_words: list, heard: list, lexicon: dict | None = None) -> dict:
     """Every script word must be heard, in order. Both sides are put in one canonical form first (`canonical`:
     numbers, symbols, units, chemical formulas), then a word also matches two or three heard tokens joined, or its
     number. A plural whose final s runs into a following s sound ("infants securely") may be heard as the singular:
@@ -269,7 +274,13 @@ def words_check(script_words: list, heard: list) -> dict:
                 lost.add(origin)
         else:
             j = found + 1
-    return dict(script_words=len(script_words), heard_words=len(h), missing=missing, pass_=len(missing) == 0)
+    # a word the voice says from a respelling in the lexicon (data/pronunciations.json) counts as said: Whisper does
+    # not know rare terms and writes something else (2026-12-23 octopuses: "branchial" was never heard after a slower
+    # take and a respelling, and the repair then said "throat" instead, which is wrong)
+    accepted = [w for w in missing if lexicon and str(w).lower().strip(".,!?;:'\"") in lexicon]
+    missing = [w for w in missing if w not in accepted]
+    return dict(script_words=len(script_words), heard_words=len(h), missing=missing, accepted=accepted,
+                pass_=len(missing) == 0)
 
 
 def captions_check(boxes: list) -> dict:
@@ -761,7 +772,7 @@ def run(video: Path, tl: dict, lines: list, caption_boxes: list, out_dir: Path, 
         duration=dict(seconds=round(duration, 2), target=target, pass_=abs(duration - target) <= 0.15 * target),
         freeze=freezes(video),
         captions=captions_check(caption_boxes) | dict(lines=len(lines), srt=str((out_dir / (video.stem + '.srt')).relative_to(ROOT))),
-        words=words_check(script, heard),
+        words=words_check(script, heard, lexicon=_lexicon()),
         text=text_check(text_sizes or [], caption_boxes, promised=promised, layout=layout),
         fill=fill_check(video),
         host=host_check(text_sizes or []),

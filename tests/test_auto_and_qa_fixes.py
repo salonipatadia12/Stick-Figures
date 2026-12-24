@@ -210,3 +210,39 @@ class PicturesThatComeOutEmpty(unittest.TestCase):
         self.assertEqual(sh.visual, 'insert')
         self.assertEqual(sh.insert.key, 'red-overlay-specific-nodes')
         self.assertEqual([e.detail for e in sh.insert.effects], ['specific channel blocked'])
+
+
+class TechnicalWordsAndAbstractProps(unittest.TestCase):
+    """2026-12-23 octopuses: "branchial" was never heard by Whisper, and the last repair round said "throat" instead
+    (wrong); a "transparent overlay" prop was painted as a placeholder."""
+
+    def test_a_respelled_word_counts_as_said(self):
+        from pipeline import qa
+        heard = [dict(w='two'), dict(w='brankial'), dict(w='hearts')]
+        got = qa.words_check(['two', 'branchial', 'hearts'], heard, lexicon={'branchial': dict(say='BRANG-kee-ul')})
+        self.assertTrue(got['pass_'])
+        self.assertEqual(got['accepted'], ['branchial'])
+        self.assertFalse(qa.words_check(['two', 'branchial', 'hearts'], heard)['pass_'])   # no respelling: missing
+
+    def test_a_research_term_is_never_swapped(self):
+        from pipeline import repair
+        ep = dict(sources=[dict(claim='Two branchial hearts pump blood through the gills.', quote='')])
+        self.assertTrue(repair.research_term('branchial', ep))
+        self.assertFalse(repair.research_term('gills', ep))           # short words may still get a plainer word
+        tl = dict(beats=[dict(id='b08', start=0, end=3, words=[['two', 0.1], ['branchial', 0.5], ['hearts', 1.0]])])
+        rep = dict(summary=dict(all=False, words=False), words=dict(missing=['branchial']), text={},
+                   duration=dict(seconds=40, target=40, pass_=True))
+        hints = dict(beats=dict(b08=dict(voice_speed=0.92, respelled=dict(branchial='BRANG-kee-ul'))))
+        acts = repair.diagnose(rep, tl, ep, hints)
+        self.assertIsNone(acts[0]['hint'])
+        self.assertIn("research's own word", acts[0]['fix'])
+
+    def test_an_effect_is_not_a_prop(self):
+        from pipeline.models import PropCue
+        ep = host_episode()
+        st = ep.beats[1].shot.staging
+        st.props = [PropCue(name='transparent overlay', held_by='lead', where='front center')]
+        notes = auto.fix_script(ep)
+        self.assertEqual(st.props, [])
+        self.assertTrue(any('an effect, not a thing' in n for n in notes))
+        self.assertFalse(auto.abstract_prop('glowing jar'))

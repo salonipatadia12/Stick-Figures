@@ -88,11 +88,32 @@ def _subject_key(scene: str, beat_id: str, slug: str) -> str:
     return _kebab(' '.join(words)) if words else _kebab(f'{slug} {beat_id}')
 
 
+ABSTRACT_PROP = set('transparent overlay effect effects glow glowing highlight highlighted layer layers background '
+                    'aura animation graphic diagram label text arrow arrows light lighting shine shadow overlaying '
+                    'visual visuals invisible abstract concept idea motion blur flow'.split())
+
+
+def abstract_prop(name: str) -> bool:
+    """A prop with no object to paint ("transparent overlay", 2026-12-23 octopuses: painted as a placeholder and the
+    QA failed): every word of its name is an effect or a look, not a thing."""
+    words = [w for w in re.findall(r'[a-z]+', (name or '').lower()) if w not in ('a', 'an', 'the', 'of')]
+    return bool(words) and all(w in ABSTRACT_PROP for w in words)
+
+
 def _fix_pictures(b, episode) -> list:
     """Pictures that would come out empty or meaningless (2026-12-23 painkillers): a split half with no scene, a
     generic picture key, a bar chart with no numbers, a diagram with one item. Returns notes."""
     from .models import EffectCue, InsertCue
     notes, sh = [], b.shot
+    st = sh.staging
+    if st is not None and st.props:
+        gone = [x.name for x in st.props if abstract_prop(x.name)]
+        if gone:
+            st.props = [x for x in st.props if x.name not in gone]
+            st.actions = [a for a in st.actions if a.target not in gone]
+            if sh.host is not None and sh.host.holds in gone:
+                sh.host.holds = ''
+            notes.append(f'{b.id}: dropped the prop(s) {", ".join(gone)}: an effect, not a thing to paint')
     if sh.visual == 'split' and sh.split and sh.insert and (sh.insert.key or '').strip() and not (sh.split.scene or '').strip():
         effects = list(sh.insert.effects)
         for k, label in enumerate(sh.split.labels or []):
