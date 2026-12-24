@@ -721,6 +721,19 @@ class LengthFollowsTheScript(unittest.TestCase):
         script.fit_length(e)
         self.assertEqual(e.target_length, 30)                    # never under 30 s
 
+    def test_a_long_narration_gets_a_longer_target_up_to_the_brief(self):
+        """2026-12-24 inflation: 99 words for 83, a 32 s target, a 39.6 s video."""
+        from pipeline import script
+        e = self.ep(words=99, budget=83, rate=2.58, target=32)
+        e.meta['length_plan']['brief_seconds'] = 45
+        n = e.word_count()
+        script.fit_length(e)
+        self.assertEqual(e.target_length, min(45, round(n / 2.58)))
+        e = self.ep(words=200, budget=83, rate=2.58, target=32)
+        e.meta['length_plan']['brief_seconds'] = 45
+        script.fit_length(e)
+        self.assertEqual(e.target_length, 45)                    # never past the brief
+
 
 class ThinResearchLooksAgain(unittest.TestCase):
     def test_fewer_than_four_on_topic_facts_search_again(self):

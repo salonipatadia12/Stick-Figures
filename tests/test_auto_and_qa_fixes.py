@@ -246,3 +246,19 @@ class TechnicalWordsAndAbstractProps(unittest.TestCase):
         self.assertEqual(st.props, [])
         self.assertTrue(any('an effect, not a thing' in n for n in notes))
         self.assertFalse(auto.abstract_prop('glowing jar'))
+
+
+class DiagramCapacity(unittest.TestCase):
+    def test_more_items_than_a_fixed_drawing_draws_become_cards(self):
+        """2026-12-24 inflation: "food prices", the third item of a scatter, never showed."""
+        from pipeline.models import GraphicCue
+        ep = host_episode()
+        sh = ep.beats[1].shot
+        sh.visual = 'graphic'
+        sh.graphic = GraphicCue(kind='scatter', items=['natural disasters', 'agricultural produce', 'food prices'],
+                                anchors=[], detail='')
+        auto.fix_script(ep)
+        self.assertEqual(sh.graphic.kind, 'cards')
+        sh.graphic = GraphicCue(kind='scatter', items=['sunlight', 'air'], anchors=[], detail='')
+        auto.fix_script(ep)
+        self.assertEqual(sh.graphic.kind, 'scatter')

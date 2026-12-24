@@ -1597,15 +1597,19 @@ def fit_length(episode) -> str:
     """Length follows the script (user 2026-11-15 "length follows facts", applied once more after the fact check):
     the 9B writes ~80 % of its word budget and the fact check can cut more, so every free video came out short of its
     target and failed the duration QA (2026-12-23: painkillers 36.9 s for 44, cats 33 s for 41). A narration under
-    85 % of its budget gets the target its words fill (never under grounding.MIN_SECONDS). Returns a note, or ''."""
+    85 % (or over 110 %) of its budget gets the target its words fill (never under grounding.MIN_SECONDS, never past
+    the brief). Returns a note, or ''."""
     from . import grounding
     lp = episode.meta.get('length_plan') or {}
     budget, rate = lp.get('word_budget'), lp.get('rate')
     words = episode.word_count()
-    if not budget or not rate or not words or words >= 0.85 * budget:
+    if not budget or not rate or not words or 0.85 * budget <= words <= 1.1 * budget:
         return ''
-    seconds = int(max(grounding.MIN_SECONDS, round(words / float(rate))))
-    if seconds >= episode.target_length:
+    # both ways (2026-12-24 inflation: 99 words for an 83-word budget, a 32 s target and a 39.6 s video): never past
+    # the brief's own length, never under MIN_SECONDS
+    brief = int(lp.get('brief_seconds') or max(episode.target_length, grounding.MIN_SECONDS))
+    seconds = int(max(grounding.MIN_SECONDS, min(brief, round(words / float(rate)))))
+    if seconds == episode.target_length:
         return ''
     was = episode.target_length
     episode.target_length = seconds

@@ -74,6 +74,10 @@ KEY_FILLER = set('shows show showing shown with from into onto that this these t
                  'while where when very some'.split())
 
 
+# the fixed drawings in pipeline/rig/graphics.py and how many items each one labels (the others take a list)
+GRAPHIC_CAPACITY = {'scatter': 2, 'waves': 2, 'thermometer': 2, 'bounce': 3}
+
+
 def generic_key(key: str) -> bool:
     """A picture key that names no subject ("myth-vs-fact-split"): the library would hand the same painting to every
     beat and every video that uses it (2026-12-23 painkillers: b02 painted "myth vs fact split" as an empty sky and b08
@@ -132,6 +136,12 @@ def _fix_pictures(b, episode) -> list:
     g = sh.graphic if sh.visual == 'graphic' else None
     if g is not None:
         items = [x for x in g.items if str(x).strip()]
+        cap = GRAPHIC_CAPACITY.get(g.kind)
+        if cap and len(items) > cap:
+            # a fixed drawing shows only its first items (2026-12-24 inflation: a 3-item "scatter", the sunlight drawing,
+            # never showed "food prices" and the QA failed on the missing text): shown as cards, which hold them all
+            notes.append(f'{b.id}: a {g.kind} diagram draws {cap} items, not {len(items)}; shown as cards')
+            g.kind = 'cards'
         if g.kind == 'bars' and items and not any(re.search(r'\d', x) for x in items) and len(items) >= 2:
             g.kind = 'cards'
             notes.append(f'{b.id}: a bar chart with no numbers ({", ".join(items)}); shown as cards')
