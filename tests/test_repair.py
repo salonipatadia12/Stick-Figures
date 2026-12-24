@@ -205,9 +205,29 @@ class Duration(unittest.TestCase):
         def down(*a):
             raise RuntimeError('Ollama is not reachable')
         applied = repair.run_round(self.ep.slug, rep, tl, 1, write=down)
-        self.assertEqual(applied, [])
         log = repair.load(self.ep.slug)['log']
         self.assertIn('could not lengthen', log[0]['fix'])
+        self.assertIn('speed 0.89', applied[0]['fix'])                # no model needed to voice it slower
+        for b in self.ep.beats:
+            self.assertEqual(repair.hints_for(self.ep.slug, b.id)['voice_speed'], 0.89)
+
+    def test_nothing_usable_to_add_voices_the_video_slower(self):
+        """2026-12-23 painkillers: 36.9 s for 44, and every added sentence failed the fact check."""
+        rep = failing(duration=dict(seconds=36.9, target=44.0, pass_=False))
+        tl = dict(beats=[dict(id=b.id, start=0, end=1, words=[]) for b in self.ep.beats])
+        applied = repair.run_round(self.ep.slug, rep, tl, 1, write=lambda s, u, sc: dict(beats=[]))
+        self.assertEqual(len(applied), 1)
+        self.assertIn('speed 0.91', applied[0]['fix'])
+        self.assertTrue(repair.load(self.ep.slug)['slowed'])
+
+    def test_still_short_after_lengthening_is_voiced_slower_once(self):
+        rep = failing(duration=dict(seconds=30.0, target=45.0, pass_=False))
+        a = repair.diagnose(rep, TL, EP, dict(lengthened=True))
+        self.assertEqual(a[0]['hint'], 'slow')
+        a = repair.diagnose(rep, TL, EP, dict(lengthened=True, slowed=True))
+        self.assertIsNone(a[0]['hint'])
+        self.assertEqual(repair.slow_all({}, EP, 30.0, 45.0), repair.SLOWEST)   # never slower than 0.88
+        self.assertEqual(repair.slow_all({}, EP, 44.0, 45.0), 1.0)             # long enough: nothing to do
 
 
 class Rounds(unittest.TestCase):

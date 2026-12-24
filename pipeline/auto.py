@@ -67,6 +67,63 @@ def resolve_bases(episode, lib=None) -> list:
     return notes
 
 
+GENERIC_KEY_WORDS = set('myth myths fact facts truth vs versus split left right top bottom half halves scene insert picture '
+                        'image view comparison compare side sides panel background empty frame diagram the and or of a '
+                        'one two before after'.split())
+KEY_FILLER = set('shows show showing shown with from into onto that this these those are its has have can yet but '
+                 'while where when very some'.split())
+
+
+def generic_key(key: str) -> bool:
+    """A picture key that names no subject ("myth-vs-fact-split"): the library would hand the same painting to every
+    beat and every video that uses it (2026-12-23 painkillers: b02 painted "myth vs fact split" as an empty sky and b08
+    then got that empty sky from the library)."""
+    words = [w for w in (key or '').split('-') if w]
+    return bool(words) and all(w in GENERIC_KEY_WORDS for w in words)
+
+
+def _subject_key(scene: str, beat_id: str, slug: str) -> str:
+    words = [w for w in re.findall(r'[a-z0-9]+', scene.lower())
+             if w not in GENERIC_KEY_WORDS and w not in KEY_FILLER and len(w) > 2][:4]
+    return _kebab(' '.join(words)) if words else _kebab(f'{slug} {beat_id}')
+
+
+def _fix_pictures(b, episode) -> list:
+    """Pictures that would come out empty or meaningless (2026-12-23 painkillers): a split half with no scene, a
+    generic picture key, a bar chart with no numbers, a diagram with one item. Returns notes."""
+    from .models import EffectCue, InsertCue
+    notes, sh = [], b.shot
+    if sh.visual == 'split' and sh.split and sh.insert and (sh.insert.key or '').strip() and not (sh.split.scene or '').strip():
+        effects = list(sh.insert.effects)
+        for k, label in enumerate(sh.split.labels or []):
+            if label and len(effects) < 4 and not any(e.kind == 'label' and e.detail == label for e in effects):
+                anchor = (sh.split.anchors or ['', ''])[k] if k < len(sh.split.anchors or []) else ''
+                effects.append(EffectCue(kind='label', anchor=anchor, at='top' if k == 0 else 'ground', detail=label))
+        sh.insert.effects = effects[:4]
+        sh.visual, sh.split = 'insert', None
+        notes.append(f'{b.id}: the split had no second scene; shown as its first scene "{sh.insert.key}" with its labels')
+    for part in [x for x in (sh.insert, sh.split if sh.visual == 'split' else None) if x is not None]:
+        if generic_key(part.key) and (part.scene or '').strip():
+            new = _subject_key(part.scene, b.id, episode.slug)
+            if new and not generic_key(new):
+                notes.append(f'{b.id}: the picture key "{part.key}" names no subject; now "{new}" from its scene')
+                part.key = new
+    g = sh.graphic if sh.visual == 'graphic' else None
+    if g is not None:
+        items = [x for x in g.items if str(x).strip()]
+        if g.kind == 'bars' and items and not any(re.search(r'\d', x) for x in items) and len(items) >= 2:
+            g.kind = 'cards'
+            notes.append(f'{b.id}: a bar chart with no numbers ({", ".join(items)}); shown as cards')
+        elif len(items) < 2:
+            what = (g.detail or '').strip() or b.narration
+            sh.visual = 'insert'
+            sh.insert = InsertCue(key=_subject_key(what, b.id, episode.slug),
+                                  scene=f'{what}, no people, warm natural light',
+                                  effects=[EffectCue(kind='label', anchor='', at='top', detail=items[0])] if items else [])
+            notes.append(f'{b.id}: a diagram with {len(items)} item(s); shown as a painted scene "{sh.insert.key}"')
+    return notes
+
+
 def fix_script(episode) -> list:
     """Known mechanical slips of the local writer, fixed in place before Auto judges the script, so a typo-level
     error never stops an episode (user 2026-11-14: "it never stops to ask me"). Returns notes for the auto log.
@@ -118,6 +175,7 @@ def fix_script(episode) -> list:
             sh.insert = InsertCue(key=sh.split.key, scene=sh.split.scene, effects=effects)
             sh.visual, sh.split = 'insert', None
             notes.append(f'{b.id}: the split had no top scene; shown as its bottom scene "{sh.insert.key}" with its labels')
+        notes += _fix_pictures(b, episode)
         spoken = b.narration.casefold()
         words = [w for w in re.findall(r"[A-Za-z][A-Za-z'-]+", b.narration) if len(w) >= 4]
         fallback = words[-1] if words else ''

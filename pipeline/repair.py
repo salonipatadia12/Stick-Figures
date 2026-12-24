@@ -36,6 +36,7 @@ from . import config
 
 MAX_ROUNDS = 3                      # slower, then a respelling, then a plainer word (user 2026-11-19)
 SLOWER = 0.92                       # Kokoro speed for a beat voiced again
+SLOWEST = 0.88                      # the slowest a short video is voiced to fill its length (2026-12-23)
 OTHER_SIDE = {'left': 'right', 'right': 'left', 'centre': 'left'}
 SMALLER = {'close': 'large', 'large': 'medium', 'medium': 'small', 'small': 'small'}
 AWAY = {'left': 'right', 'right': 'left', 'centre': 'top'}
@@ -407,6 +408,9 @@ def diagnose(report: dict, tl: dict, ep_data: dict, repairs: dict) -> list:
         if sec < target and not repairs.get('lengthened'):
             actions.append(dict(check='duration', beat=None, cause=f'the video is {sec:.1f} s, under the {target:.0f} s target by more '
                                 f'than 15 %', fix='add one short sentence to the thinnest middle beats', hint='lengthen'))
+        elif sec < target and not repairs.get('slowed'):
+            actions.append(dict(check='duration', beat=None, cause=f'the video is {sec:.1f} s, under the {target:.0f} s target by more '
+                                f'than 15 %', fix='voice every beat a little slower', hint='slow'))
         else:
             actions.append(dict(check='duration', beat=None, cause=f'the video is {sec:.1f} s against a {target:.0f} s target',
                                 fix=None, hint=None))
@@ -685,6 +689,20 @@ def respell(word: str, line: str, write=None) -> str:
     return say if pronounce.valid_say(say) else ''
 
 
+def slow_all(repairs: dict, ep_data: dict, seconds: float, target: float) -> float:
+    """A short video voiced a little slower, every beat, to reach about 92 % of its target (never below SLOWEST):
+    no model call, so it always works (2026-12-23 painkillers: 36.9 s for 44, and every sentence the 9B wrote to
+    lengthen it failed the fact check). Returns the speed used (1.0: nothing to do)."""
+    speed = max(SLOWEST, round(seconds / (0.92 * target), 2)) if seconds and target else 1.0
+    if speed >= 1.0:
+        return 1.0
+    for b in ep_data.get('beats') or []:
+        was = (repairs.get('beats', {}).get(b['id'], {}) or {}).get('voice_speed')
+        merge(repairs, b['id'], dict(voice_speed=min(float(was), speed) if was else speed))
+    repairs['slowed'] = True
+    return speed
+
+
 def run_round(slug: str, report: dict, tl: dict, rnd: int, words_per_second: float = 2.45, write=None) -> list:
     """Diagnose the report, apply every automatic fix and log it. Returns the applied log entries (empty: nothing
     left to try)."""
@@ -705,15 +723,35 @@ def run_round(slug: str, report: dict, tl: dict, rnd: int, words_per_second: flo
                 added = lengthen(slug, episode, words_per_second, short, write=write)
             except Exception as e:                  # the local model is down: report it, never crash the render
                 entry['fix'] = f'could not lengthen ({type(e).__name__}: {str(e)[:120]})'
+                added = []
+            repairs['lengthened'] = True
+            if not added and entry['fix'].startswith('could not'):
+                speed = slow_all(repairs, ep_data, float(report['duration']['seconds']),
+                                 float(report['duration']['target']))
+                if speed < 1.0:
+                    entry['fix'] += f'; every beat is voiced again at speed {speed}'
+                    applied.append(entry)
                 repairs.setdefault('log', []).append(entry)
                 continue
-            repairs['lengthened'] = True
             if not added:
-                entry['fix'] = 'the model wrote nothing usable from the facts; not lengthened'
+                sec, target = float(report['duration']['seconds']), float(report['duration']['target'])
+                speed = slow_all(repairs, ep_data, sec, target)
+                if speed >= 1.0:
+                    entry['fix'] = 'the model wrote nothing usable from the facts; not lengthened'
+                    repairs.setdefault('log', []).append(entry)
+                    continue
+                entry['fix'] = (f'the model wrote nothing usable from the facts, so every beat is voiced again at '
+                                f'speed {speed}')
                 repairs.setdefault('log', []).append(entry)
+                applied.append(entry)
                 continue
             entry['beat'] = ', '.join(i for i, _ in added)
             entry['fix'] = 'added: ' + ' | '.join(f'{i}: "{s}"' for i, s in added)
+        elif a['hint'] == 'slow':
+            speed = slow_all(repairs, ep_data, float(report['duration']['seconds']), float(report['duration']['target']))
+            if speed >= 1.0:
+                continue
+            entry['fix'] = f'every beat voiced again at speed {speed}'
         elif 'respell' in a['hint']:
             word = a['hint']['respell']
             line = next((b.get('narration', '') for b in ep_data.get('beats', []) if b.get('id') == a['beat']), '')

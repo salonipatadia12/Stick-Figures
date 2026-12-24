@@ -201,7 +201,10 @@ class BridgeTest(TmpDir, unittest.TestCase):
                 ledger.reserve('storyline', 'anthropic', 'claude', 0.05)
             return episode.model_copy(update=dict(title='Pitched')), ['storylines: 3 (new)']
 
-        with mock.patch.object(story, 'pitch', pitch):
+        # the Mac's own worker config (which may say SCRIPT_PROVIDER=ollama) is not read by the test
+        with mock.patch.object(story, 'pitch', pitch), \
+                mock.patch.dict(os.environ, {'STICK_WORKER_CONFIG': str(self.edir / 'no-config')}):
+            os.environ.pop('SCRIPT_PROVIDER', None)
             ans = bridge.llm('pitch', SLUG, self.edir, ROOT)
         self.assertEqual(ans, dict(notes=['storylines: 3 (new)']))
         self.assertIsNone(seen['client'])

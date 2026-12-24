@@ -160,3 +160,53 @@ class BarLabels(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PicturesThatComeOutEmpty(unittest.TestCase):
+    """2026-12-23 painkillers (app, free 9B): a split half with no scene painted "myth vs fact split" as empty sky, a
+    later beat got that empty sky from the library by the same generic key, a bar chart had words and no numbers, and a
+    one-item diagram was an empty card."""
+
+    def setUp(self):
+        from pipeline.models import EffectCue, GraphicCue, InsertCue, SplitCue
+        self.ep = host_episode()
+        self.b = self.ep.beats[1]
+        self.Insert, self.Split, self.Graphic, self.Effect = InsertCue, SplitCue, GraphicCue, EffectCue
+
+    def test_a_split_with_no_second_scene_is_its_first_scene_with_the_labels(self):
+        sh = self.b.shot
+        sh.visual = 'split'
+        sh.insert = self.Insert(key='pill-chasing-injury', scene='a pill with rocket fins chasing an injury', effects=[])
+        sh.split = self.Split(key='myth-vs-fact-split', scene='', labels=['', 'Fact'], anchors=['', ''])
+        notes = auto.fix_script(self.ep)
+        self.assertEqual(sh.visual, 'insert')
+        self.assertIsNone(sh.split)
+        self.assertIn('Fact', [e.detail for e in sh.insert.effects])
+        self.assertTrue(any('no second scene' in n for n in notes))
+
+    def test_a_generic_picture_key_is_named_from_its_scene(self):
+        sh = self.b.shot
+        sh.visual = 'split'
+        sh.insert = self.Insert(key='neural-network-map', scene='glowing nodes joined by lines', effects=[])
+        sh.split = self.Split(key='myth-vs-fact-split', scene='top half shows a red target on one spot',
+                              labels=['Myth', ''], anchors=['', ''])
+        auto.fix_script(self.ep)
+        self.assertEqual(sh.split.key, 'red-target-spot')
+        self.assertTrue(auto.generic_key('myth-vs-fact-split'))
+        self.assertFalse(auto.generic_key('dino-vs-microbes'))
+
+    def test_bars_need_numbers_and_a_diagram_needs_two_items(self):
+        sh = self.b.shot
+        sh.visual = 'graphic'
+        sh.graphic = self.Graphic(kind='bars', items=['Block Nerve Impulses', 'Local Area Only'], anchors=[], detail='')
+        auto.fix_script(self.ep)
+        self.assertEqual(sh.graphic.kind, 'cards')
+        sh.graphic = self.Graphic(kind='bars', items=['20 %', '80 %'], anchors=[], detail='')
+        auto.fix_script(self.ep)
+        self.assertEqual(sh.graphic.kind, 'bars')                    # real numbers stay a bar chart
+        sh.graphic = self.Graphic(kind='layers', items=['specific channel blocked'], anchors=[],
+                                  detail='red overlay on specific nodes vs blue safe zones')
+        auto.fix_script(self.ep)
+        self.assertEqual(sh.visual, 'insert')
+        self.assertEqual(sh.insert.key, 'red-overlay-specific-nodes')
+        self.assertEqual([e.detail for e in sh.insert.effects], ['specific channel blocked'])
