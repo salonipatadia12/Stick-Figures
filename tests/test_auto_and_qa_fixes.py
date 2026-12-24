@@ -262,3 +262,12 @@ class DiagramCapacity(unittest.TestCase):
         sh.graphic = GraphicCue(kind='scatter', items=['sunlight', 'air'], anchors=[], detail='')
         auto.fix_script(ep)
         self.assertEqual(sh.graphic.kind, 'scatter')
+
+
+class Homophones(unittest.TestCase):
+    def test_a_word_heard_as_its_homophone_counts_as_said(self):
+        """2026-12-24 credit scores: "past" and "passed" were the only failed check."""
+        from pipeline import qa
+        heard = [dict(w=x) for x in ('payments', 'passed', 'due', 'and', 'past', 'loans')]
+        self.assertTrue(qa.words_check(['payments', 'past', 'due', 'and', 'passed', 'loans'], heard)['pass_'])
+        self.assertFalse(qa.words_check(['payments', 'late', 'due'], [dict(w='payments'), dict(w='due')])['pass_'])

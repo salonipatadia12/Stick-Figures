@@ -233,6 +233,21 @@ def _lexicon() -> dict:
     return pronounce.load()
 
 
+# words that sound the same: the voice says the right sound and the recogniser picks the other spelling (2026-12-24
+# credit scores: "past" and "passed" reported unheard, the only failed check)
+HOMOPHONES = [('past', 'passed'), ('there', 'their', "they're"), ('to', 'too', 'two'), ('its', "it's"),
+              ('your', "you're"), ('hear', 'here'), ('whether', 'weather'), ('whose', "who's"), ('than', 'then'),
+              ('affect', 'effect'), ('break', 'brake'), ('peak', 'peek', 'pique'), ('principal', 'principle'),
+              ('rain', 'reign', 'rein'), ('right', 'write'), ('sea', 'see'), ('son', 'sun'), ('weak', 'week'),
+              ('wear', 'where'), ('which', 'witch'), ('would', 'wood'), ('know', 'no'), ('knew', 'new'),
+              ('made', 'maid'), ('meet', 'meat'), ('one', 'won'), ('piece', 'peace'), ('plain', 'plane'),
+              ('sale', 'sail'), ('steal', 'steel'), ('tail', 'tale'), ('waist', 'waste'), ('cell', 'sell'),
+              ('heal', 'heel'), ('higher', 'hire'), ('hole', 'whole'), ('lead', 'led'), ('flower', 'flour'),
+              ('allowed', 'aloud'), ('accept', 'except'), ('fair', 'fare'), ('road', 'rode'), ('scene', 'seen'),
+              ('threw', 'through'), ('way', 'weigh'), ('by', 'buy', 'bye'), ('for', 'four'), ('ate', 'eight')]
+SOUNDS_LIKE = {w: set(g) - {w} for g in HOMOPHONES for w in g}
+
+
 def words_check(script_words: list, heard: list, lexicon: dict | None = None) -> dict:
     """Every script word must be heard, in order. Both sides are put in one canonical form first (`canonical`:
     numbers, symbols, units, chemical formulas), then a word also matches two or three heard tokens joined, or its
@@ -245,7 +260,7 @@ def words_check(script_words: list, heard: list, lexicon: dict | None = None) ->
         w = script_words[origin]
         nxt = script[n_w + 1][0] if n_w + 1 < len(script) else ''
         alts = {k, NUMBER_WORDS.get(k, k), DIGIT_WORDS.get(k, k), SPELLINGS.get(k, k), us_spelling(k),
-                k.replace("'", '')}   # control's ~ controls; a script 3 heard as three
+                k.replace("'", '')} | SOUNDS_LIKE.get(k, set())   # control's ~ controls; a script 3 heard as three
         found = None
         reach = 2 if k in ('a', 'an', 'the') else 6       # a dropped article must not match one further on and skip words
         for i in range(j, min(len(h), j + reach)):
