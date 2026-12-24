@@ -277,7 +277,8 @@ def words_check(script_words: list, heard: list, lexicon: dict | None = None) ->
     # a word the voice says from a respelling in the lexicon (data/pronunciations.json) counts as said: Whisper does
     # not know rare terms and writes something else (2026-12-23 octopuses: "branchial" was never heard after a slower
     # take and a respelling, and the repair then said "throat" instead, which is wrong)
-    accepted = [w for w in missing if lexicon and str(w).lower().strip(".,!?;:'\"") in lexicon]
+    from .pronounce import rare
+    accepted = [w for w in missing if lexicon and str(w).lower().strip(".,!?;:'\"") in lexicon and rare(w)]
     missing = [w for w in missing if w not in accepted]
     return dict(script_words=len(script_words), heard_words=len(h), missing=missing, accepted=accepted,
                 pass_=len(missing) == 0)

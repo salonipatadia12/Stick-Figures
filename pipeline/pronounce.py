@@ -118,3 +118,33 @@ def add(word: str, say: str, source: str, path: Path | None = None) -> bool:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
     return True
+
+_GOLD = None
+
+
+def _gold() -> set:
+    """The voice's own dictionary (misaki us_gold, in the Kokoro env): words it already knows how to say."""
+    global _GOLD
+    if _GOLD is None:
+        import glob
+        from . import config
+        _GOLD = set()
+        for path in glob.glob(str(config.ROOT / '.venvs/torch/lib/python*/site-packages/misaki/data/us_gold.json')):
+            try:
+                _GOLD = {k.lower() for k in json.loads(Path(path).read_text())}
+            except (OSError, ValueError):
+                pass
+            break
+    return _GOLD
+
+
+def rare(word: str) -> bool:
+    """A word a respelling can help: 7+ letters, and not a short word the voice's dictionary knows in any form
+    (2026-12-24 painkillers: Whisper missed "But", "those", "layers" and "signals" in a muddy take, and each got a
+    respelling in the shared lexicon; a common word the voice says fine is never respelled, nor accepted unheard)."""
+    w = re.sub(r"[^a-z'-]", '', str(word or '').lower())
+    if len(w) < 7:
+        return False
+    forms = {w, w[:-1] if w.endswith('s') else w, w[:-2] if w.endswith('es') else w,
+             w[:-3] + 'y' if w.endswith('ies') else w}
+    return not (len(w) < 8 and forms & _gold())

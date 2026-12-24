@@ -142,6 +142,14 @@ def apply_hints(episode, specs: dict, repairs: dict) -> list:
         if h.get('myth_mark'):
             notes.append(f'{b.id}: marked as the myth')
             mark_myth(shot, spec)
+        if h.get('drop_props') and strip_props(shot, h['drop_props']):
+            notes.append(f'{b.id}: dropped the prop(s) {", ".join(h["drop_props"])}')
+            st = b.shot.staging
+            if st is not None:
+                st.props = [x for x in st.props if x.name not in h['drop_props']]
+                st.actions = [a for a in st.actions if a.target not in h['drop_props']]
+            if b.shot.host is not None and b.shot.host.holds in h['drop_props']:
+                b.shot.host.holds = ''
         host = shot.get('host')
         if host and (h.get('host_side') or h.get('host_size')):
             host['side'] = h.get('host_side', host.get('side'))
@@ -184,6 +192,20 @@ def mark_myth(shot: dict, spec: dict):
             motion.append(dict(recipe='text_slam', anchor='', detail=''))
 
 
+def strip_props(shot: dict, names) -> bool:
+    """The props `names` gone from a shot dict: staging props, actions aimed at them, the host's held prop."""
+    names = set(names or [])
+    st = shot.get('staging') or {}
+    before = len(st.get('props') or [])
+    if names and st:
+        st['props'] = [x for x in st.get('props') or [] if x.get('name') not in names]
+        st['actions'] = [a for a in st.get('actions') or [] if a.get('target') not in names]
+    host = shot.get('host') or {}
+    if host.get('holds') in names:
+        host['holds'] = ''
+    return before != len(st.get('props') or []) if st else False
+
+
 def repaired_episode_dict(ep_data: dict, repairs: dict) -> dict:
     """The episode as the composer shows it (tidy labels, dropped labels gone), for QA's promised texts."""
     import copy
@@ -200,6 +222,7 @@ def repaired_episode_dict(ep_data: dict, repairs: dict) -> dict:
         h = beats.get(b.get('id')) or {}
         if h.get('myth_mark'):
             mark_myth(shot, b)
+        strip_props(shot, h.get('drop_props'))
         drop = {tidy_label(x) for x in h.get('drop') or []}
         if drop:
             ins = shot.get('insert') or {}
@@ -303,6 +326,11 @@ def importance(text: str, spec: dict, ep_data: dict | None = None) -> tuple:
     return (bool(MYTH_MARK.search(t)), key, is_ost, shared, len(t))
 
 
+def rare_word(word: str) -> bool:
+    from .pronounce import rare
+    return rare(word)
+
+
 def research_term(word: str, ep_data: dict) -> bool:
     """A word of 7+ letters the research itself uses (a fact's claim or quote): a technical term ("branchial") that a
     plainer word would make wrong ("throat hearts", 2026-12-23 octopuses)."""
@@ -330,6 +358,10 @@ def diagnose(report: dict, tl: dict, ep_data: dict, repairs: dict) -> list:
         elif beat and not h.get('voice_speed'):
             actions.append(dict(check='words', beat=beat, cause=f'Whisper did not hear "{w}" (no spelling rule explains it)',
                                 fix=f'voice {beat} again at speed {SLOWER}', hint=dict(voice_speed=SLOWER)))
+        elif beat and not rare_word(w):
+            actions.append(dict(check='words', beat=beat, cause=f'"{w}" was still not heard after the beat was voiced again',
+                                fix=f'kept: "{w}" is a common word the voice says; Whisper missed it in this take '
+                                    '(listen to the beat)', hint=None))
         elif beat and w.lower() not in (h.get('respelled') or {}) and w.lower() not in FILLERS:
             actions.append(dict(check='words', beat=beat, cause=f'"{w}" was still not heard after the beat was voiced again',
                                 fix=f'give "{w}" a respelling for the voice and voice {beat} again', hint=dict(respell=w)))
@@ -407,6 +439,15 @@ def diagnose(report: dict, tl: dict, ep_data: dict, repairs: dict) -> list:
     for item in text.get('missing_text') or []:
         actions.append(dict(check='text', beat=item.get('beat'), cause=f'the promised text "{item.get("text")}" never showed',
                             fix=None, hint=None))
+    for x in (report.get('placeholders') or {}).get('beats') or []:
+        props = [p.split(' ', 1)[1] for p in x.get('placeholder') or [] if p.startswith('prop ')]
+        h = beats_h.get(x.get('beat')) or {}
+        props = [n for n in props if n not in (h.get('drop_props') or [])]
+        if props:
+            # 2026-12-24 painkillers: a "diagram_pointer" prop would not paint; the beat goes on without it
+            actions.append(dict(check='placeholders', beat=x['beat'], cause=f'the prop(s) {", ".join(props)} would not '
+                                'paint and show as a placeholder', fix=f'drop {", ".join(props)} from the beat (the host '
+                                'gestures instead)', hint=dict(drop_props=sorted(set(h.get('drop_props') or []) | set(props)))))
     sm = report.get('story_match') or {}
     for x in sm.get('unmarked_myth') or []:
         h = beats_h.get(x['beat']) or {}

@@ -292,3 +292,35 @@ class Pacing(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PlaceholderPropsAndCommonWords(unittest.TestCase):
+    """2026-12-24 painkillers: a "diagram_pointer" prop would not paint, and Whisper's misses of "But", "those",
+    "layers" put respellings of everyday words into the shared lexicon."""
+
+    def test_a_prop_that_would_not_paint_is_dropped(self):
+        ep = dict(beats=[dict(id='b09', narration='Pain signals', shot=dict(
+            host=dict(side='right', size='medium', holds='diagram_pointer'),
+            staging=dict(props=[dict(name='diagram_pointer', held_by='lead', where='hand')],
+                         actions=[dict(who='lead', verb='point', target='diagram_pointer', anchor='')])))])
+        rep = dict(summary=dict(all=False, placeholders=False), words=dict(missing=[]), text={},
+                   duration=dict(seconds=40, target=40, pass_=True),
+                   placeholders=dict(beats=[dict(beat='b09', placeholder=['prop diagram_pointer'])], pass_=False))
+        acts = repair.diagnose(rep, dict(beats=[]), ep, {})
+        self.assertEqual(acts[0]['hint'], dict(drop_props=['diagram_pointer']))
+        shown = repair.repaired_episode_dict(ep, dict(beats=dict(b09=acts[0]['hint'])))
+        sh = shown['beats'][0]['shot']
+        self.assertEqual((sh['staging']['props'], sh['staging']['actions'], sh['host']['holds']), ([], [], ''))
+        self.assertEqual(ep['beats'][0]['shot']['host']['holds'], 'diagram_pointer')   # the saved episode is untouched
+
+    def test_a_common_word_is_never_respelled(self):
+        from pipeline import pronounce
+        for w in ('But', 'those', 'layers', 'signals'):
+            self.assertFalse(pronounce.rare(w), w)
+        self.assertTrue(pronounce.rare('branchial'))
+        tl = dict(beats=[dict(id='b02', start=0, end=2, words=[['But', 0.1], ['why', 0.4]])])
+        rep = dict(summary=dict(all=False, words=False), words=dict(missing=['But']), text={},
+                   duration=dict(seconds=40, target=40, pass_=True))
+        acts = repair.diagnose(rep, tl, dict(beats=[]), dict(beats=dict(b02=dict(voice_speed=0.92))))
+        self.assertIsNone(acts[0]['hint'])
+        self.assertIn('common word', acts[0]['fix'])
