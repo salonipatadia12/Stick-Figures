@@ -192,7 +192,11 @@ def sheet(failed: dict, results: dict, tag: str) -> Path:
     return out
 
 
-RETRIES = (('new seed', False), ('simplified prompt', True))     # after the first two seeds, in this order
+# speed (user 2026-12-24: "25 minutes just for painting is way too much"): the first round paints ONE seed per scene
+# (most pass QA on it; the second seed of every scene was half the paint time), and a scene that fails gets the same
+# four chances as before, one image at a time: two new seeds, then a simplified prompt
+FIRST_SEEDS = 1
+RETRIES = (('new seed', False), ('another seed', False), ('simplified prompt', True))
 
 
 def _best(found: dict, results: dict) -> dict:
@@ -239,6 +243,8 @@ def paint(want: dict, slug: str, lib: dict | None = None) -> dict:
             save_library(lib)
             continue
         jm = jobs(part)
+        for j in jm.values():
+            j['seeds'] = j['seeds'][:FIRST_SEEDS]
         found = render(jm, episode.slug)
         results = qa([f for fs in found.values() for f in fs])
         best = _best(found, results)

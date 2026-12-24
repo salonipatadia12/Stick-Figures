@@ -193,9 +193,9 @@ class Fallback(unittest.TestCase):
                 mock.patch('pipeline.inserts.subprocess.run', side_effect=AssertionError('no checker for broken files')), \
                 contextlib.redirect_stdout(out):
             result = inserts.run(self.episode(), generate=True, lib={})
-        self.assertEqual([c[:2] for c in calls], [(1, 2), (2, 1), (3, 1)])       # 2 seeds, a new seed, a simple prompt
-        self.assertNotIn('vivid', calls[2][2])                                     # adjectives gone on the last retry
-        self.assertIn('sunset sky', calls[2][2])
+        self.assertEqual([c[:2] for c in calls], [(1, 1), (2, 1), (3, 1), (4, 1)])   # one seed a round: 2 new seeds, a simple prompt
+        self.assertNotIn('vivid', calls[3][2])                                     # adjectives gone on the last retry
+        self.assertIn('sunset sky', calls[3][2])
         self.assertEqual(result['failed'], {})                                    # never a dead end
         self.assertIn('sunset-sky-red-glow', result['placeholders'])
         lib = inserts.library()
@@ -230,9 +230,9 @@ class Fallback(unittest.TestCase):
         with mock.patch.object(propgen, 'needed', return_value=need), mock.patch.object(propgen, 'render', render), \
                 contextlib.redirect_stdout(io.StringIO()):
             result = propgen.run(ep, lib={})
-        self.assertEqual(len(calls), 3)
-        self.assertIn('rock layer sheet', calls[2][0][2])
-        self.assertNotIn('transparent', calls[2][0][2].split('A single ')[1].split(',')[0])
+        self.assertEqual(len(calls), 4)                          # one seed a round, the same four chances
+        self.assertIn('rock layer sheet', calls[3][0][2])
+        self.assertNotIn('transparent', calls[3][0][2].split('A single ')[1].split(',')[0])
         self.assertEqual(result['failed'], {})
         self.assertIn('rock-layer-sheet', result['placeholders'])
         e = propgen.library()['rock-layer-sheet']

@@ -271,7 +271,7 @@ class InsertRunTest(unittest.TestCase):
                 (tmp / 'lib').mkdir()
                 lib = {}
                 result = inserts.run(mock.Mock(slug='t'), generate=True, lib=lib)
-            self.assertEqual(rounds, [['a', 'ok'], ['a'], ['a'], ['v'], ['v'], ['v']])
+            self.assertEqual(rounds, [['a', 'ok'], ['a'], ['a'], ['a'], ['v'], ['v'], ['v'], ['v']])   # one seed a round, 4 chances (2026-12-24)
             self.assertEqual(result['failed'], {})
             self.assertEqual(set(result['made']), {'ok'})
             self.assertEqual(set(result['placeholders']), {'a', 'v'})

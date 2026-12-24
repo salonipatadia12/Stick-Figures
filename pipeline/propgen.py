@@ -200,7 +200,7 @@ def _try(png) -> tuple:
     return png, sprite, check(sprite)
 
 
-RETRIES = (('new seed', False), ('simplified prompt', True))
+RETRIES = (('new seed', False), ('another seed', False), ('simplified prompt', True))   # one image each (2026-12-24)
 
 
 def run(episode, lib: dict | None = None, generate: bool = True) -> dict:
@@ -220,9 +220,9 @@ def run(episode, lib: dict | None = None, generate: bool = True) -> dict:
             break
         want = {k: dict(d, name=paintsafe.simplify(d['name'])) for k, d in left.items()} if simple else left
         jm = jobs(want, rnd=n)
+        for j in jm.values():                         # one image a round (2026-12-24 speed; same four chances)
+            j['seeds'] = j['seeds'][:1]
         if n > 1:
-            for j in jm.values():
-                j['seeds'] = j['seeds'][:1]
             print(f'Retry {n - 1} ({how}) for {len(left)} prop(s): ' + ', '.join(
                 k + (f' as "{want[k]["name"]}"' if simple else '') for k in left), flush=True)
         found = render(jm, episode.slug if n == 1 else f'{episode.slug}-retry{n - 1}')
