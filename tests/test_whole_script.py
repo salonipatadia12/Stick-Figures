@@ -277,3 +277,13 @@ class InstructionsNeverReachTheScript(unittest.TestCase):
         self.assertEqual(whole.copies_guide(GOOD[0], 'oil'), '')
         # the topic's own words are never a leak
         self.assertEqual(whole.copies_guide('A mystery solved by evidence.', 'a mystery solved by evidence'), '')
+
+
+class NoBeliefToBreakWithoutAMyth(unittest.TestCase):
+    def test_the_problem_beat_is_a_puzzle_when_there_is_no_myth(self):
+        """2026-12-23 brain freeze: "We need to drop this silly idea right now." with no idea set up."""
+        straight = dict(topic='why do we get brain freeze', misconception='')
+        self.assertEqual(whole.role_point('problem', straight), 'the puzzle: what does not add up yet')
+        myth = dict(topic='is oil not from dinosaurs', misconception='Oil comes from dinosaurs.')
+        self.assertEqual(whole.role_point('problem', myth), 'break the belief')
+        self.assertNotIn('belief', grounding.ROLE_GUIDE_NO_MYTH['problem'])

@@ -323,6 +323,7 @@ ROLE_GUIDE = {'hook': 'opens the question', 'setup': 'the myth, or the everyday 
               'stakes': 'raises the stakes', 'clue': 'a clue toward the twist', 'reason': 'a reason',
               'twist': 'THE TWIST, the surprise', 'reveal': 'shows how it works', 'payoff': 'answers the hook',
               'loop': 'ties back to the hook'}
+ROLE_GUIDE_NO_MYTH = dict(ROLE_GUIDE, setup='the everyday picture', problem='the puzzle: what does not add up yet')
 DEFAULT_KIND = {'hook': 'question', 'setup': 'myth', 'problem': 'transition', 'loop': 'callback'}
 
 
@@ -499,16 +500,17 @@ def plan_user(episode, sources, roles: list, facts: dict, misconception: str) ->
     sl = episode.storyline
     by = {s.id: s for s in sources}
     beats = []
+    guide = ROLE_GUIDE if misconception else ROLE_GUIDE_NO_MYTH
     for k, r in enumerate(roles):
         if k in facts:
             s = by[facts[k]]
             q = ' '.join(str(s.quote or '').split())
             g = gloss(f'{s.claim} {s.quote}')
-            beats.append(f'b{k + 1:02d} {r} ({ROLE_GUIDE[r]}): FACT BEAT on {s.id}: {s.claim}'
+            beats.append(f'b{k + 1:02d} {r} ({guide[r]}): FACT BEAT on {s.id}: {s.claim}'
                          + (f'\n    quote: "{q[:240]}"' if q else '') + (f'\n    {g}' if g else '')
                          + (f'\n    NOTE: {caution(s)}' if caution(s) else ''))
         else:
-            beats.append(f'b{k + 1:02d} {r} ({ROLE_GUIDE[r]}): no fact; pick its kind')
+            beats.append(f'b{k + 1:02d} {r} ({guide[r]}): no fact; pick its kind')
     lines = [topic_text(episode), f'Length: {episode.target_length} s.', '',
              f'THE BEATS ({len(roles)}, fixed, in order; give one answer per beat):', *beats, '']
     if misconception:

@@ -65,6 +65,16 @@ ROLE_POINT = {'hook': 'open the question', 'setup': 'the everyday picture or the
               'stakes': 'raise the stakes', 'clue': 'a clue', 'reason': 'a reason', 'reveal': 'show how it works',
               'twist': 'THE TWIST: the surprise that changes how the viewer sees it', 'payoff': 'answer the hook',
               'loop': 'tie back to the hook'}
+# no myth to correct (understand.set_aside_unreal_myth): "break the belief" made the 9B invent one to break (2026-12-23
+# brain freeze: "We need to drop this silly idea right now." with no idea set up)
+NO_MYTH_POINT = {'setup': 'the everyday picture: what people notice', 'problem': 'the puzzle: what does not add up yet'}
+
+
+def role_point(role: str, interp: dict) -> str:
+    from .understand import has_myth
+    if not has_myth(interp or {}) and role in NO_MYTH_POINT:
+        return NO_MYTH_POINT[role]
+    return ROLE_POINT.get(role, '')
 
 
 # ------------------------------------------------------------------ the context of one episode's scripts
@@ -161,7 +171,7 @@ def outline_text(ctx, shape=None) -> str:
                     '(the hook).')
         elif pb['kind'] != 'fact':
             job = BEAT_JOB.get(pb['kind'], BEAT_JOB['transition'])
-            line = f'{k + 1}. {role} ({ROLE_POINT.get(pb["role"], "")}), {lo}-{hi} words: {job}.'
+            line = f'{k + 1}. {role} ({role_point(pb["role"], interp)}), {lo}-{hi} words: {job}.'
             if pb['kind'] == 'myth' and misc:
                 line += f' The myth: {misc}'
                 subjects = [x for x in interp.get('myth_subjects') or [] if x]
@@ -170,7 +180,7 @@ def outline_text(ctx, shape=None) -> str:
         else:
             facts = '; '.join(f'{by[i].claim}' for i in ctx['ids'][k] if i in by)
             point = pb.get('core') if pb['role'] == 'payoff' and pb.get('core') else (pb.get('claim') or facts)
-            line = (f'{k + 1}. {role} ({ROLE_POINT.get(pb["role"], "")}), {lo}-{hi} words. Its one point: {point}'
+            line = (f'{k + 1}. {role} ({role_point(pb["role"], interp)}), {lo}-{hi} words. Its one point: {point}'
                     + (f'\n   Its fact: {facts}' if facts and facts != point else ''))
             if pb['role'] == 'payoff' and pb.get('core'):
                 from . import grounding
