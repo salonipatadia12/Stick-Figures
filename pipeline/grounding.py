@@ -526,7 +526,7 @@ def twist_index(beats) -> int:
     return -1 if i is None else i
 
 
-def normalise(plan: dict, roles, facts: dict) -> dict:
+def normalise(plan: dict, roles, facts: dict, myth_ok: bool = True) -> dict:
     """The model's answers on the fixed roles and facts, by position: a fact beat cites its assigned fact (whatever the
     model said its kind was); any other beat states no fact (a short or odd answer gets the role's default kind)."""
     got = list((plan or {}).get('beats') or [])
@@ -540,6 +540,8 @@ def normalise(plan: dict, roles, facts: dict) -> dict:
             beats.append(dict(role=role, kind='fact', fact_ids=[facts[k]], claim=claim))
         else:
             kind = b.get('kind') if b.get('kind') in NO_FACT else DEFAULT_KIND.get(role, 'transition')
+            if kind == 'myth' and not myth_ok:          # no real myth: no beat to invent one (2026-12-23)
+                kind = 'question' if role == 'setup' else 'transition'
             beats.append(dict(role=role, kind=kind, fact_ids=[], claim=''))
     return dict(beats=beats)
 
@@ -692,7 +694,9 @@ def make_plan(episode, sources, aim, cache=None, ledger=None, ask=None, generate
                                      seed=51 + attempt, cache=cache, ledger=ledger, step='script',
                                      detail='fact plan' + (f' (repair {attempt})' if attempt else ''),
                                      model=config.ollama_writer_model())
-    user = plan_user(episode, sources, roles, facts, interp.get('misconception', ''))
+    from .understand import has_myth
+    myth_ok = has_myth(interp)
+    user = plan_user(episode, sources, roles, facts, interp.get('misconception', '') if myth_ok else '')
     plan, msgs, claims, attempts = None, [], {}, []
     for attempt in range(PLAN_REPAIRS + 1):
         ask_user = user + '\n\nAnswer with JSON only: ' + shape(schema)
@@ -704,7 +708,7 @@ def make_plan(episode, sources, aim, cache=None, ledger=None, ask=None, generate
                          + '\n\nTHE CHECKER FOUND THESE PROBLEMS. Fix every one and keep everything else:\n'
                          + '\n'.join(f'- {m}' for m in msgs))
         try:
-            got = normalise(generate(PLAN_SYSTEM, ask_user, schema, attempt), roles, facts)
+            got = normalise(generate(PLAN_SYSTEM, ask_user, schema, attempt), roles, facts, myth_ok)
         except Exception as exc:                      # the model is down or the answer is unusable
             if plan is None:
                 raise ScriptError(f'The local model could not plan the beats: {exc}') from None

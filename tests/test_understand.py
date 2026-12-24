@@ -254,3 +254,29 @@ class ClaimsInTheScript(unittest.TestCase):
         self.assertTrue(errs)
         ep.beats[1].narration = 'Some people think crude oil is made from dinosaur bones.'
         self.assertFalse([i for i in ep.check() if i.where == ep.beats[1].id and 'as fact' in i.message])
+
+
+class NoInventedMyth(unittest.TestCase):
+    """2026-12-23 app runs: every topic got a myth the 9B made up ("Many believe London buildings vanished by miracle
+    alone", "Most think magic finds the sore place"), and true pictures got MYTH labels."""
+
+    def interp(self, topic, verdicts=(), facts_name_it=False):
+        return dict(topic=topic, misconception='People think the buildings vanished by miracle.',
+                    myth_subjects=['london buildings'], verdicts=list(verdicts), myth_in_facts=facts_name_it)
+
+    def test_a_misconception_nothing_backs_is_set_aside(self):
+        i = self.interp('how did the great fire of london actually stop in 1666')
+        self.assertFalse(understand.has_myth(i))
+        self.assertTrue(understand.set_aside_unreal_myth(i))
+        self.assertEqual((i['misconception'], i['myth_subjects']), ('', []))
+        self.assertIn('miracle', i['misconception_set_aside'])
+
+    def test_a_real_myth_stays(self):
+        for i in (self.interp(TYPED),                                     # "and not comig from the dinosaurs"
+                  self.interp('why glass is secretly a liquid'),
+                  self.interp('why do cats purr', verdicts=[dict(verdict='fringe/false')]),
+                  self.interp('why do cats purr', facts_name_it=True)):
+            self.assertTrue(understand.has_myth(i), i['topic'])
+            self.assertFalse(understand.set_aside_unreal_myth(i))
+        self.assertTrue(understand.myth_in_facts([Source(id='s1', claim='A common myth says glass flows.', url='https://www.example.edu/a')]))
+        self.assertFalse(understand.myth_in_facts(FACTS))

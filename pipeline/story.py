@@ -270,6 +270,10 @@ def _pitch(episode, base, ledger, client, regenerate, prov):
         notes += more
         facts, more = core_support(episode, interp, facts, base, ledger)   # the core answer, backed by a fact
         notes += more
+    interp['myth_in_facts'] = understand.myth_in_facts(facts)
+    if understand.set_aside_unreal_myth(interp):
+        notes.append(f'no myth to correct (nothing in the topic or the research backs "{interp["misconception_set_aside"]}"): '
+                     'told straight')
     from . import grounding
     # the twist (user 2026-11-15): the most surprising of the facts most relevant to the core answer, never a side
     # fact (history, trivia) unless the question is about history; scored in one call, else picked in code as before

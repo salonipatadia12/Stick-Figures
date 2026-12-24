@@ -282,9 +282,40 @@ def core(episode_or_interp) -> dict:
     return c if c.get('text') else {}
 
 
+MYTH_IN_TOPIC = re.compile(r"\b(not|no|isn't|aren't|doesn't|don't|never|myth|myths|true|false|really\s+true|secretly|"
+                           r"lie|lies|fake|wrong|instead\s+of|rather\s+than)\b", re.I)
+MYTH_IN_FACTS = re.compile(r"\b(myth|myths|misconception|misconceptions|commonly believed|popular belief|widely believed|"
+                           r"contrary to|mistakenly|is not true|isn't true|misleading|debunk\w*|false belief)\b", re.I)
+
+
+def myth_in_facts(facts) -> bool:
+    """A research fact names a myth or misconception about the topic (its claim or quote)."""
+    return any(MYTH_IN_FACTS.search(f'{getattr(f, "claim", "")} {getattr(f, "quote", "")}') for f in facts or [])
+
+
 def has_myth(interp: dict) -> bool:
-    """True when the story corrects something: a claim judged disputed or false, or a named misconception."""
-    return bool(interp.get('misconception')) or any(v.get('verdict') in MYTHY for v in interp.get('verdicts') or [])
+    """True when the story corrects something real: a claim inside the topic judged disputed or false, or a
+    misconception the typed topic itself points at ("not from dinosaurs", "secretly a liquid") or the research names
+    as a myth. The 9B always writes a misconception when asked, so a misconception alone is not enough (2026-12-23:
+    "Many believe London buildings vanished by miracle alone", "Most think magic finds the sore place")."""
+    if any(v.get('verdict') in MYTHY for v in interp.get('verdicts') or []):
+        return True
+    if not interp.get('misconception'):
+        return False
+    if not interp.get('topic'):                       # an older interpretation, no typed topic to check it against
+        return True
+    return bool(MYTH_IN_TOPIC.search(str(interp.get('topic') or ''))) or bool(interp.get('myth_in_facts'))
+
+
+def set_aside_unreal_myth(interp: dict) -> bool:
+    """After research: a misconception nothing backs (no false or disputed claim, no hint in the typed topic, no fact
+    naming a myth) is set aside, with its picture subjects, so no step writes, shows or labels a myth for it (the 9B
+    writes one for every topic when asked). Kept in `misconception_set_aside`. True when it was set aside."""
+    if not interp.get('misconception') or has_myth(interp):
+        return False
+    interp['misconception_set_aside'] = interp['misconception']
+    interp['misconception'], interp['myth_subjects'] = '', []
+    return True
 
 
 def preferred_formats(interp: dict, allowed: list) -> list:
