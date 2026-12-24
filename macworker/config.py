@@ -45,7 +45,7 @@ class Config:
     server: str = ''
     repo: Path = field(default_factory=lambda: Path(__file__).resolve().parents[1])
     poll_s: float = 30.0
-    workers: int = 4
+    workers: int = 8                    # render processes (2026-12-24: 8 rendered a reel in 6.4 min, 4 took ~14 min on the 10-core M5)
     log_file: Path = HOME / 'Library/Logs/stick-worker.log'
     state_dir: Path = HOME / 'Library/Application Support/stick-worker'
     host: str = field(default_factory=socket.gethostname)

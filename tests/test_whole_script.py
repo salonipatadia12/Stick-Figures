@@ -96,6 +96,7 @@ class WholeScripts(unittest.TestCase):
         ctx = whole.context(episode(), OIL, dict(twist='s7', hook_fact='s5', beats=PLAN), 90)
         self.assertEqual(whole.check(GOOD, ctx, Judge())['problems'], {})
 
+    @mock.patch.object(whole, 'N_SCRIPTS', 4)          # best-of-4 (STICK_DRAFTS=4); the default is 2 for speed
     def test_the_best_survivor_is_kept(self):
         weaker = list(GOOD)
         weaker[0] = 'Did dinosaurs make the gas in your car?'

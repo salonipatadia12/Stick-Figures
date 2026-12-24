@@ -48,7 +48,7 @@ class Ctx:
     workdir: Path                                    # this job's folder in the worker state dir
     report: callable                                 # report(stage, pct, message)
     run: callable                                    # run(cmd, on_line=None) -> (rc, output tail)
-    render_workers: int = 4
+    render_workers: int = 8
     ollama: callable = None                          # ollama() -> version, or JobError(OLLAMA_DOWN)
 
     @property

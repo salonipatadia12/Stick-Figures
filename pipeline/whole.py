@@ -15,10 +15,14 @@ above MIN_SECONDS and the story keeps its shape, else it stays and is reported.
 """
 from __future__ import annotations
 
+import os
 import re
 
 WHOLE_VERSION = 'whole-v1'
-N_SCRIPTS = 4
+# speed (user 2026-12-24: "no one is going to wait for 70 minutes for one reel"): 2 whole drafts, not 4. The 9B on
+# Ollama cannot run calls in parallel (qwen35: "model architecture does not currently support parallel requests"),
+# so every draft and every check of it ran one after another; STICK_DRAFTS=4 brings the old best-of-4 back
+N_SCRIPTS = max(1, min(4, int(os.getenv('STICK_DRAFTS', '2') or '2')))
 TEMPERATURE = 0.7
 SEED = 101
 MIN_SECONDS = 30                 # a beat is dropped only when the video stays above this

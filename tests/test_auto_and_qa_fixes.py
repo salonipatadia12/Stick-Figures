@@ -271,3 +271,11 @@ class Homophones(unittest.TestCase):
         heard = [dict(w=x) for x in ('payments', 'passed', 'due', 'and', 'past', 'loans')]
         self.assertTrue(qa.words_check(['payments', 'past', 'due', 'and', 'passed', 'loans'], heard)['pass_'])
         self.assertFalse(qa.words_check(['payments', 'late', 'due'], [dict(w='payments'), dict(w='due')])['pass_'])
+
+
+class Contractions(unittest.TestCase):
+    def test_a_contraction_heard_spelled_out_counts_as_said(self):
+        """2026-12-24 octopuses: "we've" was the only failed word."""
+        from pipeline import qa
+        heard = [dict(w=x) for x in ('so', 'we', 'have', 'three', 'hearts')]
+        self.assertTrue(qa.words_check(['so', "we've", 'three', 'hearts'], heard)['pass_'])

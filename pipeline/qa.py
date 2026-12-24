@@ -246,6 +246,20 @@ HOMOPHONES = [('past', 'passed'), ('there', 'their', "they're"), ('to', 'too', '
               ('allowed', 'aloud'), ('accept', 'except'), ('fair', 'fare'), ('road', 'rode'), ('scene', 'seen'),
               ('threw', 'through'), ('way', 'weigh'), ('by', 'buy', 'bye'), ('for', 'four'), ('ate', 'eight')]
 SOUNDS_LIKE = {w: set(g) - {w} for g in HOMOPHONES for w in g}
+# a contraction heard spelled out, or the other way (2026-12-24 octopuses: "we've" was the only failed word); the
+# spelled-out form is matched as the heard tokens joined ("wehave")
+CONTRACTIONS = {"we've": 'we have', "i've": 'i have', "you've": 'you have', "they've": 'they have', "i'm": 'i am',
+                "you're": 'you are', "we're": 'we are', "they're": 'they are', "it's": 'it is', "that's": 'that is',
+                "there's": 'there is', "here's": 'here is', "what's": 'what is', "who's": 'who is', "let's": 'let us',
+                "isn't": 'is not', "aren't": 'are not', "wasn't": 'was not', "weren't": 'were not', "don't": 'do not',
+                "doesn't": 'does not', "didn't": 'did not', "can't": 'cannot', "couldn't": 'could not',
+                "won't": 'will not', "wouldn't": 'would not', "shouldn't": 'should not', "haven't": 'have not',
+                "hasn't": 'has not', "i'll": 'i will', "you'll": 'you will', "we'll": 'we will', "they'll": 'they will',
+                "it'll": 'it will', "i'd": 'i would', "you'd": 'you would', "we'd": 'we would', "they'd": 'they would'}
+for _c, _e in list(CONTRACTIONS.items()):
+    SOUNDS_LIKE.setdefault(_c, set()).add(_e.replace(' ', ''))
+    if _c == "can't":
+        SOUNDS_LIKE[_c].add('cannot')
 
 
 def words_check(script_words: list, heard: list, lexicon: dict | None = None) -> dict:
