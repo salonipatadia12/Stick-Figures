@@ -720,3 +720,34 @@ class LengthFollowsTheScript(unittest.TestCase):
         e = self.ep(words=40)
         script.fit_length(e)
         self.assertEqual(e.target_length, 30)                    # never under 30 s
+
+
+class ThinResearchLooksAgain(unittest.TestCase):
+    def test_fewer_than_four_on_topic_facts_search_again(self):
+        """2026-12-23: voice and Great Fire had 2 on-topic facts, and 5 of 7 beats stated nothing."""
+        from unittest import mock
+        from pipeline import story
+        from pipeline.models import Episode, Source
+        ep = Episode(slug='voice', topic='why does my voice sound weird on recordings')
+        facts = [Source(id=f's{k}', claim=f'Fact {k} about voices.', url='https://www.example.edu/a', quote=f'q{k}')
+                 for k in (1, 2)]
+        interp = dict(question='Why does my voice sound different on recordings?',
+                      angle='Bone conduction adds low tones you never hear on a recording.')
+        asked = []
+
+        def search_claim(text):
+            asked.append(text)
+            claim = ('Bone conduction carries low tones to the inner ear.' if len(asked) == 1 else
+                     'People rate their own recorded voice as less pleasant than others do.')
+            return [f'{text} site:edu'], [dict(claim=claim,
+                                               quote=f'bone {len(asked)}', url='https://www.nih.gov/x', title='t')]
+        with mock.patch('pipeline.grounding.on_topic', return_value={'s1', 's2'}):
+            got, notes = story.deepen(ep, interp, facts, Path(tempfile.mkdtemp()), None, search_claim=search_claim,
+                                      ask=lambda *a: {})
+        self.assertEqual(asked, [interp['angle'], interp['question']])
+        self.assertEqual(len(got), 4)
+        self.assertIn('thin research (2 on-topic facts)', notes[0])
+        with mock.patch('pipeline.grounding.on_topic', return_value={'s1', 's2', 's3', 's4'}):
+            got, notes = story.deepen(ep, interp, facts, Path(tempfile.mkdtemp()), None, search_claim=search_claim,
+                                      ask=lambda *a: {})
+        self.assertEqual((len(got), notes), (2, []))                   # enough facts: no search

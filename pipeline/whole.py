@@ -218,6 +218,44 @@ def draft(ctx, k, write) -> list:
 
 # ------------------------------------------------------------------ the checks (one list for every line)
 
+_GUIDE_GRAMS = None
+GUIDE_STOP = set('the a an of to and or in on at for by with is are was be it its this that from as your you not no '
+                 'one two what why how who when'.split())
+
+
+def _grams(text: str) -> set:
+    w = re.findall(r"[a-z']+", str(text or '').lower())
+    return {tuple(w[i:i + 3]) for i in range(len(w) - 2)
+            if sum(1 for x in w[i:i + 3] if x not in GUIDE_STOP and len(x) >= 4) >= 2}
+
+
+def guide_grams() -> set:
+    """Three-word runs of the writing instructions the writer sees (hook and loop shapes, beat jobs, role points)."""
+    global _GUIDE_GRAMS
+    if _GUIDE_GRAMS is None:
+        import json
+        from . import bestof, config
+        texts = list(BEAT_JOB.values()) + list(ROLE_POINT.values()) + list(bestof.KIND_GUIDE.values())
+        try:
+            data = json.loads((config.ROOT / 'data' / 'hooks.json').read_text())
+            for rows in data.values() if isinstance(data, dict) else []:
+                for r in rows if isinstance(rows, list) else []:
+                    if isinstance(r, dict):
+                        texts += [r.get('shape', ''), r.get('how', '')]
+        except (OSError, ValueError):
+            pass
+        _GUIDE_GRAMS = set().union(*(_grams(t) for t in texts)) if texts else set()
+    return _GUIDE_GRAMS
+
+
+def copies_guide(c: str, own: str) -> str:
+    """The instructions' words in a line (2026-12-23 voice video: the hook "You hear a mystery solved by evidence." and
+    the loop "Now mystery solved by evidence again." from the shape "a mystery with no witness, solved by evidence"),
+    unless the topic or the line's research says them too. '' when none."""
+    hit = (_grams(c) & guide_grams()) - _grams(own)
+    return ' '.join(sorted(hit)[0]) if hit else ''
+
+
 def code_problem(c, k, lines, ctx) -> str:
     """The first problem code finds with line k (c) of a script, else ''."""
     from . import bestof, entail, grounding
@@ -239,6 +277,9 @@ def code_problem(c, k, lines, ctx) -> str:
         return 'starts mid-sentence'
     if CANNED.match(c):
         return 'a stock line'
+    leaked = copies_guide(c, f'{ep.topic} {interp.get("question", "")} {research}')
+    if leaked:
+        return f'copies the writing instructions ("{leaked}")'
     if grounding.narrowed(c, research):
         return grounding.narrowed(c, research)
     if set(entail.NUMBER.findall(c)) - set(entail.NUMBER.findall(research)):

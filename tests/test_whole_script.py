@@ -265,3 +265,15 @@ class TwistQuality(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class InstructionsNeverReachTheScript(unittest.TestCase):
+    def test_a_line_that_copies_a_hook_shape_is_refused(self):
+        """2026-12-23 voice video: "You hear a mystery solved by evidence." from the shape's own description."""
+        ctx = whole.context(episode(), OIL, dict(twist='s7', hook_fact='s5', beats=PLAN), 90)
+        lines = list(GOOD)
+        lines[0] = 'You hear a mystery solved by evidence.'
+        self.assertIn('copies the writing instructions', whole.code_problem(lines[0], 0, lines, ctx))
+        self.assertEqual(whole.copies_guide(GOOD[0], 'oil'), '')
+        # the topic's own words are never a leak
+        self.assertEqual(whole.copies_guide('A mystery solved by evidence.', 'a mystery solved by evidence'), '')

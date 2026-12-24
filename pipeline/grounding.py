@@ -732,8 +732,10 @@ def make_plan(episode, sources, aim, cache=None, ledger=None, ask=None, generate
                usable_facts=n_usable, remaining=left)
     pool = usable(sources, relevant)
     # the hook is written from the most surprising fact (the facts' scores when the story step made them)
-    order = [x.id for x in sorted(pool, key=lambda x: (-scores[x.id]['surprise'], -scores[x.id]['relevance']))
-             if x.id in scores] if scores else []
+    # only scored facts are sorted by score (2026-12-23 credit scores: a fact added after the scoring, s3, crashed the
+    # script step with KeyError); the others follow in their own order
+    order = [x.id for x in sorted((x for x in pool if x.id in scores),
+                                  key=lambda x: (-scores[x.id]['surprise'], -scores[x.id]['relevance']))] if scores else []
     order = (order + [x.id for x in pool if x.id not in order]) if order else surprise_order(pool, episode, ask)
     by = {x.id: x for x in sources}
     from .understand import core as core_of

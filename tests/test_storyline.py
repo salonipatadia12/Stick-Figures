@@ -270,7 +270,8 @@ class OllamaPitchTest(unittest.TestCase):
                 mock.patch.dict(os.environ, {'SCRIPT_PROVIDER': 'ollama', 'ANTHROPIC_API_KEY': '', 'STICK_CACHE_DIR': d}), \
                 mock.patch.object(script, 'research', lambda *a, **k: (src, Path(d) / 'r.json', True)), \
                 mock.patch.object(script, 'make_client', lambda: (_ for _ in ()).throw(AssertionError('no client'))), \
-                mock.patch.object(story, 'allowed_formats', lambda slug: (story.ALL_FORMATS, [])):
+                mock.patch.object(story, 'allowed_formats', lambda slug: (story.ALL_FORMATS, [])), \
+                mock.patch.object(story, 'deepen', lambda ep, i, f, *a, **k: (f, [])):    # no follow-up search here
             ledger = Ledger(Path(d) / 'ledger.json', 2.0)
             ep, notes = story.pitch(Episode(slug='t', topic='why honey never spoils'), Path(d), ledger)
         self.assertEqual([s.format for s in ep.storylines], ['mystery', 'pov', 'what_if'])

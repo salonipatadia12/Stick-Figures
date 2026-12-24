@@ -270,6 +270,8 @@ def _pitch(episode, base, ledger, client, regenerate, prov):
         notes += more
         facts, more = core_support(episode, interp, facts, base, ledger)   # the core answer, backed by a fact
         notes += more
+        facts, more = deepen(episode, interp, facts, base, ledger)
+        notes += more
     interp['myth_in_facts'] = understand.myth_in_facts(facts)
     if understand.set_aside_unreal_myth(interp):
         notes.append(f'no myth to correct (nothing in the topic or the research backs "{interp["misconception_set_aside"]}"): '
@@ -367,6 +369,36 @@ def add_facts(episode, facts, found) -> list:
     kept = [f.model_copy(update=dict(id=f's{len(facts) + i}')) for i, f in enumerate(kept, 1)]
     episode.meta.setdefault('claim_facts', []).extend(f.model_dump(exclude={'id'}) for f in kept)
     return kept
+
+
+THIN_FACTS = 4
+
+
+def deepen(episode, interp, facts, base, ledger, search_claim=None, ask=None):
+    """Thin research gets one more look (2026-12-23 app runs: the voice and Great Fire videos had 2 on-topic facts of
+    10-14 found, so 5 of their 7 beats stated nothing and the 9B filled them with lines like "I never doubted why it
+    feels so strange until now"). Fewer than THIN_FACTS on-topic facts: targeted searches (site:edu OR site:gov) for
+    the true angle and the question, the new facts added like the rest. Returns (facts, notes)."""
+    from . import entail, grounding, search
+    from .cache import for_episode
+    cache = for_episode(base)
+    ask = ask if ask is not None else entail.default_ask(cache, ledger)
+    rel = grounding.on_topic(facts, episode, ask)
+    n = len(facts) if rel is None else len(rel)
+    if n >= THIN_FACTS:
+        return facts, []
+    search_claim = search_claim or (lambda c: search.claim_followup(c, interp.get('question', ''), cache, ledger))
+    facts, queries, kept = list(facts), [], []
+    for text in dict.fromkeys(x for x in (interp.get('angle'), interp.get('question')) if x):
+        try:
+            q, found = search_claim(text)
+        except Exception as exc:                      # search refused: the video goes on with what it has
+            return facts, [f'  thin research ({n} on-topic facts): the follow-up search failed ({type(exc).__name__})']
+        queries += q
+        new = add_facts(episode, facts, found)
+        facts += new
+        kept += new
+    return facts, [f'  thin research ({n} on-topic facts): searched again ({"; ".join(queries)}), {len(kept)} new fact(s)']
 
 
 def core_support(episode, interp, facts, base, ledger, search_claim=None, verify=None, ask=None):
