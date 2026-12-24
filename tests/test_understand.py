@@ -93,6 +93,11 @@ class StaysOnTheTypedQuestion(unittest.TestCase):
                          ['dinosaur'])
         self.assertEqual(understand.true_myth_subjects(['dinosaurs'], 'Oil forms from buried plankton.',
                                                        'Oil comes from sea life rather than dinosaurs.'), ['dinosaurs'])
+        # a subject the misconception never names is not the myth (cats: "table" for "cats just want attention")
+        self.assertEqual(understand.true_myth_subjects(['table'], 'Cats practise hunting skills.', '',
+                                                       'People think cats just want attention.'), [])
+        self.assertEqual(understand.true_myth_subjects(['dinosaur'], 'Oil forms from plankton.', '',
+                                                       'Oil comes from dead dinosaurs.'), ['dinosaur'])
 
 
 class Verify(unittest.TestCase):

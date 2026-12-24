@@ -686,3 +686,37 @@ class Bench(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LengthFollowsTheScript(unittest.TestCase):
+    """2026-12-23 app runs (free 9B): painkillers 36.9 s for 44 and cats 33 s for 41, both failing only the duration
+    QA: the narration came in at ~80 % of its word budget and nothing filled the rest."""
+
+    def ep(self, words, budget=96, rate=2.35, target=41):
+        from pipeline.models import Episode
+        from test_auto_and_qa_fixes import host_episode
+        e = host_episode()
+        e.target_length = target
+        e.meta['length_plan'] = dict(word_budget=budget, rate=rate, seconds=target)
+        per = max(1, words // len(e.beats))
+        for b in e.beats:
+            b.narration = ' '.join(['word'] * per)
+        return e
+
+    def test_a_short_narration_gets_the_target_its_words_fill(self):
+        from pipeline import script
+        e = self.ep(words=78)
+        n = e.word_count()
+        note = script.fit_length(e)
+        self.assertEqual(e.target_length, max(30, round(n / 2.35)))
+        self.assertIn('the target is now', note)
+        self.assertEqual(e.meta['length_plan']['fitted_from'], 41)
+
+    def test_a_full_narration_keeps_its_target_and_the_floor_holds(self):
+        from pipeline import script
+        e = self.ep(words=90)
+        self.assertEqual(script.fit_length(e), '')
+        self.assertEqual(e.target_length, 41)
+        e = self.ep(words=40)
+        script.fit_length(e)
+        self.assertEqual(e.target_length, 30)                    # never under 30 s

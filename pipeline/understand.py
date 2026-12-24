@@ -95,7 +95,7 @@ def clean(data: dict, topic: str) -> dict:
     claims = [' '.join(str(c).split()) for c in (data.get('claims') or []) if str(c).strip()][:4]
     subjects = [s.strip().lower() for s in (data.get('myth_subjects') or []) if str(s).strip()][:3]
     core = core_text(data.get('core_answer'))
-    subjects = true_myth_subjects(subjects, core, str(data.get('angle') or ''))
+    subjects = true_myth_subjects(subjects, core, str(data.get('angle') or ''), str(data.get('misconception') or ''))
     return dict(question=q if q.endswith('?') else q.rstrip('.') + '?', title=title, slug=slug_for(title), claims=claims,
                 misconception=' '.join(str(data.get('misconception') or '').split()),
                 angle=' '.join(str(data.get('angle') or '').split()), myth_subjects=subjects,
@@ -130,7 +130,7 @@ def affirmed(word: str, text: str) -> bool:
     return False
 
 
-def true_myth_subjects(subjects, core: str, angle: str = '') -> list:
+def true_myth_subjects(subjects, core: str, angle: str = '', misconception: str = '') -> list:
     """Picture subjects of the myth, minus those the true answer is about (2026-12-22 painkillers: the 9B listed
     "nerves" and "brain" for a "magic" misconception, and every nerve and brain picture got a MYTH tag). A subject the
     core answer or the true angle names (outside a "not X") is the truth, not the myth. The question is not used: a
@@ -140,6 +140,8 @@ def true_myth_subjects(subjects, core: str, angle: str = '') -> list:
         words = [w for w in re.findall(r"[a-z]+", s.lower()) if w not in STOP]
         if words and any(affirmed(w, core) or affirmed(w, angle) for w in words):
             continue
+        if misconception.strip() and not any(affirmed(w, misconception) for w in words):
+            continue                    # not in the misconception it should show (2026-12-23 cats: "table")
         out.append(s)
     return out
 

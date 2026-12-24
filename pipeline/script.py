@@ -1586,4 +1586,30 @@ def _script(episode, style, base, ledger, client, prov, use_research, regenerate
             for opt in out.hook_options:
                 opt.loop_line = out.beats[-1].narration
         out.hook_options[0].line = out.beats[0].narration
+    if prov == 'ollama':
+        fitted = fit_length(out)
+        if fitted:
+            notes.append(fitted)
     return out, notes
+
+
+def fit_length(episode) -> str:
+    """Length follows the script (user 2026-11-15 "length follows facts", applied once more after the fact check):
+    the 9B writes ~80 % of its word budget and the fact check can cut more, so every free video came out short of its
+    target and failed the duration QA (2026-12-23: painkillers 36.9 s for 44, cats 33 s for 41). A narration under
+    85 % of its budget gets the target its words fill (never under grounding.MIN_SECONDS). Returns a note, or ''."""
+    from . import grounding
+    lp = episode.meta.get('length_plan') or {}
+    budget, rate = lp.get('word_budget'), lp.get('rate')
+    words = episode.word_count()
+    if not budget or not rate or not words or words >= 0.85 * budget:
+        return ''
+    seconds = int(max(grounding.MIN_SECONDS, round(words / float(rate))))
+    if seconds >= episode.target_length:
+        return ''
+    was = episode.target_length
+    episode.target_length = seconds
+    lp.update(seconds=seconds, word_budget=max(words, round(seconds * float(rate))), fitted_from=was)
+    episode.meta['length_plan'] = lp
+    return (f'length: the narration has {words} words of a {budget}-word budget; the target is now {seconds} s '
+            f'(was {was} s), the length its words fill')
