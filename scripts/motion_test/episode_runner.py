@@ -75,6 +75,16 @@ class Runner:
         return state
 
     @property
+    def free(self) -> bool:
+        """The free version (written by the open-source models): the voice is checked before the render and the video
+        is rendered again at most repair.RENDER_ROUNDS times; a paid episode keeps repair.MAX_ROUNDS renders."""
+        from pipeline import scenecap
+        try:
+            return scenecap.free(json.loads(self.episode_path.read_text()))
+        except (OSError, ValueError):
+            return False
+
+    @property
     def beats(self):
         """The beats module, or what `for_episode(slug)` composes from the script (compose_beats)."""
         import importlib
@@ -354,6 +364,8 @@ class Runner:
         self.out.mkdir(parents=True, exist_ok=True)
         t_start = time.perf_counter()
         tl = self.timeline(args.voice)
+        if rnd == 0 and args.still is None and not args.no_qa and not args.no_repair and self.free:
+            tl = self.voice_check(tl, args.voice)
         lines = C.group([w for b in tl['beats'] for w in b['aligned']])
         plan = self.shots(tl)
         print(f"duration {tl['duration']:.2f}s, {len(plan)} shots, {len(lines)} caption lines", flush=True)
@@ -440,11 +452,37 @@ class Runner:
                 print(f"QA NOTE (layout): {lay['note']}")
             self.after_qa(report, tl, args, argv)
 
+    def voice_check(self, tl: dict, voice: str) -> dict:
+        """The words heard and the length, checked on the voice and its sounds before any picture is rendered, and
+        fixed the way the self-repair fixes them (slower, a respelling, a plainer word, a sentence more): each round
+        voices a few beats again and runs Whisper on ~30 s of audio, instead of rendering the video again (user
+        2026-12-24). Returns the timeline of the voice that passed, or of the last try."""
+        from pipeline import pacing, qa
+        for vround in range(1, repair.MAX_ROUNDS + 1):
+            t0 = time.perf_counter()
+            audio = self.build_audio(tl, voice, self.shot_events(self.shots(tl), tl))
+            report = qa.voice_report(audio, tl)
+            if report['summary']['all']:
+                print(f'voice check: words and length pass ({time.perf_counter() - t0:.0f}s)', flush=True)
+                break
+            applied = repair.run_round(self.slug, report, tl, vround, words_per_second=pacing.measured_rate() or 2.45)
+            if not applied:
+                print('voice check: nothing more to fix on the voice; the render goes on', flush=True)
+                break
+            print(f'VOICE CHECK round {vround} ({time.perf_counter() - t0:.0f}s):', flush=True)
+            for a in applied:
+                print(f"  {a['check']} {a['beat'] or ''}: {a['cause']} -> {a['fix']}", flush=True)
+            self._repairs_done += [dict(a, before_render=True) for a in applied]
+            self._composed = None                       # a changed narration composes again
+            tl = self.timeline(voice)
+        return tl
+
     def after_qa(self, report: dict, tl: dict, args, argv):
         """The self-repair loop (pipeline/repair.py): fix what failed, render again (cached shots stay), at most
-        repair.MAX_ROUNDS rounds; then qa.json gets the repairs made and what is still wrong, in plain words."""
+        repair.RENDER_ROUNDS rounds (the voice was checked before the render: `voice_check`); then qa.json gets the
+        repairs made and what is still wrong, in plain words."""
         rnd = getattr(self, '_repair_round', 0)
-        if not report['summary']['all'] and not args.no_repair and rnd < repair.MAX_ROUNDS:
+        if not report['summary']['all'] and not args.no_repair and rnd < (repair.RENDER_ROUNDS if self.free else repair.MAX_ROUNDS):
             from pipeline import pacing
             applied = repair.run_round(self.slug, report, tl, rnd + 1,
                                        words_per_second=pacing.measured_rate() or 2.45)

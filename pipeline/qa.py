@@ -671,15 +671,36 @@ def coverage(a) -> float:
     return float((tiles > 0.2).mean())
 
 
-def fill_check(video: Path, fps: int = FILL_FPS) -> dict:
+PAINTED = ('insert', 'split', 'character')    # a painted picture fills the frame (its own QA checked it when painted)
+
+
+def painted_spans(tl: dict | None, episode: dict | None) -> list:
+    """[(start, end)] of the beats that show a painted picture (an insert, a split or a library setting), from the
+    render's timeline: the gap after a beat goes with it. A beat of a graphic (a diagram on paper) is not one."""
+    beats = (tl or {}).get('beats') or []
+    shown = {b.get('id'): ((b.get('shot') or {}).get('visual') or 'character') for b in (episode or {}).get('beats') or []}
+    out = []
+    for k, b in enumerate(beats):
+        if shown.get(b.get('id')) not in PAINTED or b.get('start') is None:
+            continue
+        end = beats[k + 1]['start'] if k + 1 < len(beats) and beats[k + 1].get('start') is not None else b.get('end')
+        out.append((float(b['start']), float(end if end is not None else b['start'])))
+    return out
+
+
+def fill_check(video: Path, fps: int = FILL_FPS, painted: list | None = None) -> dict:
     """No near-empty frames (user 2026-11-08: no blank beige; 2026-11-09: not even the first second of a diagram).
-    A stretch of FILL_SECONDS or more below FILL_MIN `coverage` fails."""
+    A stretch of FILL_SECONDS or more below FILL_MIN `coverage` fails. `painted`: [(start, end)] spans that show a
+    painted scene, which count as filled (2026-12-24 onions: a grey misty kitchen, the host in it, scored 0.095 because
+    most of its pixels are near its own median colour; the scene QA had passed its detail and exposure). The check is for
+    blank paper and a diagram that has not drawn yet."""
     import numpy as np
     w, h = 270, 480
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(video), '-vf', f'fps={fps},scale={w}:{h}', '-f', 'rawvideo',
                           '-pix_fmt', 'rgb24', '-'], capture_output=True).stdout
     frames = np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3).astype(np.float32)
-    cov = [coverage(f) for f in frames]
+    spans = painted or []
+    cov = [1.0 if any(a <= i / fps < b for a, b in spans) else coverage(f) for i, f in enumerate(frames)]
     n = len(cov)
     runs, start = [], None
     for i, c in enumerate(cov + [1.0]):
@@ -778,6 +799,29 @@ def contact_sheet(video: Path, plan: list, out: Path, cols: int = 5):
     sheet.save(out, quality=90)
 
 
+def heard_all(path: Path, tl: dict) -> list:
+    """The transcript QA judges the words by: one Whisper pass, and a second with the windows cut at other beats
+    when a word is missing (Whisper on CPU can drop a phrase that is clearly in the audio: 2026-11-09, seven doorway
+    words missing in one pass, all heard in the next); a word heard in either counts."""
+    heard = heard_words(path, tl)
+    if words_check([w for b in tl['beats'] for w, _ in b['words']], heard)['missing']:
+        heard = merge_heard(heard, heard_words(path, dict(tl, beats=tl['beats'][1:])))
+    return heard
+
+
+def voice_report(audio: Path, tl: dict) -> dict:
+    """The checks that need only the voice, on the narration track before any picture is rendered (user 2026-12-24:
+    "no one is going to wait 70 minutes"; the onion render ran three times, twice for words Whisper did not hear):
+    the words heard and the length, judged exactly as `run` judges them, so a voice that passes here passes there."""
+    duration, target = float(tl['duration']), float(tl.get('target', 45))
+    script = [w for b in tl['beats'] for w, _ in b['words']]
+    report = dict(duration=dict(seconds=round(duration, 2), target=target, pass_=abs(duration - target) <= 0.15 * target),
+                  words=words_check(script, heard_all(audio, tl), lexicon=_lexicon()))
+    report['summary'] = {k: v['pass_'] for k, v in report.items()}
+    report['summary']['all'] = all(report['summary'].values())
+    return report
+
+
 def run(video: Path, tl: dict, lines: list, caption_boxes: list, out_dir: Path, plan: list, voice: str,
         text_sizes: list | None = None, ledger: Path | None = None, library: dict | None = None,
         promised: list | None = None, episode: dict | None = None, layout: dict | None = None) -> dict:
@@ -786,12 +830,7 @@ def run(video: Path, tl: dict, lines: list, caption_boxes: list, out_dir: Path, 
     duration = probe_duration(video)
     target = float(tl.get('target', 45))
     loud = sfx.loudness(video)
-    heard = heard_words(video, tl)
-    if words_check([w for b in tl['beats'] for w, _ in b['words']], heard)['missing']:
-        # Whisper on CPU can drop a phrase that is clearly in the audio (2026-11-09: seven doorway words missing in one
-        # pass, all heard in the next). A second pass with the windows cut at other beats; a word heard in either counts.
-        alt = dict(tl, beats=tl['beats'][1:])
-        heard = merge_heard(heard, heard_words(video, alt))
+    heard = heard_all(video, tl)
     script = [w for b in tl['beats'] for w, _ in b['words']]
     spent = None
     if ledger and ledger.exists():
@@ -804,7 +843,7 @@ def run(video: Path, tl: dict, lines: list, caption_boxes: list, out_dir: Path, 
         captions=captions_check(caption_boxes) | dict(lines=len(lines), srt=str((out_dir / (video.stem + '.srt')).relative_to(ROOT))),
         words=words_check(script, heard, lexicon=_lexicon()),
         text=text_check(text_sizes or [], caption_boxes, promised=promised, layout=layout),
-        fill=fill_check(video),
+        fill=fill_check(video, painted=painted_spans(tl, episode)),
         host=host_check(text_sizes or []),
         loudness=dict(**loud, target_lufs=-14.0, max_true_peak=-1.0,
                       pass_=abs(loud['integrated_lufs'] + 14.0) <= 1.0 and loud['true_peak_dbtp'] <= -1.0),

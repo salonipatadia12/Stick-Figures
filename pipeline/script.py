@@ -1590,6 +1590,8 @@ def _script(episode, style, base, ledger, client, prov, use_research, regenerate
         fitted = fit_length(out)
         if fitted:
             notes.append(fitted)
+        from . import scenecap                    # at most MAX_NEW new paintings (user 2026-12-24: painting took 22 min)
+        notes += scenecap.cap(out)
     return out, notes
 
 

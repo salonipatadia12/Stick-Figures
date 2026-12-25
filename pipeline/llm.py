@@ -189,6 +189,8 @@ def generate(system: str, user: str, json_schema: dict | None = None, max_tokens
         return _claude_code(route, system, user, json_schema, cache=cache, ledger=ledger, step=step, detail=detail,
                             temperature=temperature, seed=seed, refresh=refresh)
     model = model or config.ollama_model()
+    if json_schema is not None:
+        json_schema = short_why(json_schema)
     ctx = num_ctx or context_for(system, user, max_tokens)
     options = dict(num_ctx=ctx, num_predict=max_tokens, temperature=temperature, seed=seed)
     key = None
@@ -226,6 +228,25 @@ def generate(system: str, user: str, json_schema: dict | None = None, max_tokens
     if cache is not None and key:
         cache.put_llm(key, dict(text=text, model=model, step=step, usage=usage, created=time.strftime('%Y-%m-%dT%H:%M:%S')))
     return text
+
+
+WHY_CHARS = 160
+
+
+def short_why(schema):
+    """The schema with every "why" string capped at WHY_CHARS (Ollama enforces maxLength in its grammar). Every judge
+    answers its verdict first and "why" last, so the cap leaves the verdict as it was and only stops the 9B writing a
+    paragraph the code cuts to 200 characters anyway (2026-12-24: 171-200 tokens -> 76-96 per fact-check call, 10.7 s
+    -> 5.4 s, the same verdicts; the judge's ~60 calls are half of the free script step)."""
+    if isinstance(schema, list):
+        return [short_why(x) for x in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: short_why(v) for k, v in schema.items()}
+    props = out.get('properties')
+    if isinstance(props, dict) and isinstance(props.get('why'), dict) and props['why'].get('type') == 'string':
+        props['why'] = dict(props['why'], maxLength=min(int(props['why'].get('maxLength') or WHY_CHARS), WHY_CHARS))
+    return out
 
 
 def generate_json(system, user, json_schema, max_tokens=4000, **kw) -> dict:

@@ -399,6 +399,14 @@ def repeats(lines, ctx) -> dict:
     return out
 
 
+def repeats_line(lines, trial, k, ctx) -> bool:
+    """True when line k of `trial` (lines with a new line k) says what another line says. `repeats` flags the later
+    line of a pair, so a new b02 that copies b03 flagged b03, not b02, and passed (2026-12-24 onions: b02 and b03 both
+    said "But why does a simple cut cause such pain?"): a line any new flag comes from is a repeat too."""
+    after = repeats(trial, ctx)
+    return k in after or bool(set(after) - set(repeats(lines, ctx)))
+
+
 def every_question(lines, ctx, ask):
     """Every question the judge may ask about a script (for one call under Claude Code): each line's checks, a hook
     or loop that may state no fact, the hook score and the flow of each pair."""
@@ -512,11 +520,24 @@ def fix_line(ctx, lines, k, why, ask, write, n=4, avoid=()) -> tuple[str, list, 
     memo.collect(lambda a: [(judge_problem(c, k, lines[:k] + [c] + lines[k + 1:], ctx, a),
                             grounding.pair_score(prev, c, a) if prev else 0) for c in cands],
                 f'checks of the candidates for b{k + 1:02d}')
+    cheap = [c for c in cands if not (any(a.lower() in c.lower() for a in avoid)
+                                      or code_problem(c, k, lines[:k] + [c] + lines[k + 1:], ctx)
+                                      or repeats_line(lines, lines[:k] + [c] + lines[k + 1:], k, ctx))]
+    if not memo.on:
+        # Ollama (user 2026-12-24, speed): the ranker orders the lines that pass the code checks and the judge reads
+        # them best first, stopping at the first that passes. Judging every candidate first cost ~5 calls each (a hook
+        # fix: 6 candidates, ~30 calls); the line picked is the same, the ranker's best of those that pass
+        left = list(cheap)
+        while left:
+            best, _ = bestof.rank(kind, left, prev, nxt, ask)
+            c = left.pop(best)
+            bad, ids = judge_problem(c, k, lines[:k] + [c] + lines[k + 1:], ctx, ask)
+            if not bad:
+                return c, ids, cands
+        return '', [], cands
     ok, used = [], {}
-    for c in cands:
+    for c in cheap:
         trial = lines[:k] + [c] + lines[k + 1:]
-        if any(a.lower() in c.lower() for a in avoid) or code_problem(c, k, trial, ctx) or k in repeats(trial, ctx):
-            continue
         bad, ids = judge_problem(c, k, trial, ctx, ask)
         if not bad:
             ok.append(c)
@@ -635,7 +656,7 @@ def write(episode, facts, o, plan, words_total, ask, rate, write_script=None, wr
                 continue
             tried.append(c)
             trial = lines[:k] + [c] + lines[k + 1:]
-            if code_problem(c, k, trial, ctx) or k in repeats(trial, ctx):
+            if code_problem(c, k, trial, ctx) or repeats_line(lines, trial, k, ctx):
                 continue
             bad, got = judge_problem(c, k, trial, ctx, ask)
             if not bad:

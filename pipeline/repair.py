@@ -35,6 +35,10 @@ from pathlib import Path
 from . import config
 
 MAX_ROUNDS = 3                      # slower, then a respelling, then a plainer word (user 2026-11-19)
+# user 2026-12-24 ("no one is going to wait 70 minutes for one reel"): the words and the length are fixed on the voice
+# alone before the first render (episode_runner.voice_check: MAX_ROUNDS rounds of seconds each), so the video itself is
+# rendered again at most RENDER_ROUNDS times (the onions: three renders of ~6 min, two of them for unheard words)
+RENDER_ROUNDS = 1
 SLOWER = 0.92                       # Kokoro speed for a beat voiced again
 SLOWEST = 0.88                      # the slowest a short video is voiced to fill its length (2026-12-23)
 OTHER_SIDE = {'left': 'right', 'right': 'left', 'centre': 'left'}

@@ -146,13 +146,37 @@ def _fix_pictures(b, episode) -> list:
             g.kind = 'cards'
             notes.append(f'{b.id}: a bar chart with no numbers ({", ".join(items)}); shown as cards')
         elif len(items) < 2:
-            what = (g.detail or '').strip() or b.narration
+            label = [EffectCue(kind='label', anchor='', at='top', detail=items[0])] if items else []
+            near = None if (g.detail or '').strip() else _nearest_scene(b, episode)
             sh.visual = 'insert'
-            sh.insert = InsertCue(key=_subject_key(what, b.id, episode.slug),
-                                  scene=f'{what}, no people, warm natural light',
-                                  effects=[EffectCue(kind='label', anchor='', at='top', detail=items[0])] if items else [])
-            notes.append(f'{b.id}: a diagram with {len(items)} item(s); shown as a painted scene "{sh.insert.key}"')
+            if near is not None:
+                # 2026-12-24 onions: "That invisible gas has a strange name you won't forget., no people ..." was
+                # painted as a scene (a minute of FLUX for a meaningless picture): the beat next to it already shows
+                # the subject, so the diagram's item goes on that scene, with a push so the beat moves
+                sh.insert = InsertCue(key=near.key, scene=near.scene,
+                                      effects=label + [EffectCue(kind='push', anchor='', at='', detail='')])
+                notes.append(f'{b.id}: a diagram with {len(items)} item(s); shown on the scene of the beat next to it '
+                             f'"{sh.insert.key}"')
+            else:
+                what = (g.detail or '').strip() or b.narration
+                sh.insert = InsertCue(key=_subject_key(what, b.id, episode.slug),
+                                      scene=f'{what}, no people, warm natural light', effects=label)
+                notes.append(f'{b.id}: a diagram with {len(items)} item(s); shown as a painted scene "{sh.insert.key}"')
     return notes
+
+
+def _nearest_scene(b, episode):
+    """The insert of the closest other beat that shows a painted scene (the one before first), or None."""
+    beats = list(episode.beats)
+    k = next((i for i, x in enumerate(beats) if x is b), None)
+    if k is None:
+        return None
+    for d in range(1, len(beats)):
+        for j in (k - d, k + d):
+            if 0 <= j < len(beats) and beats[j].shot.visual in ('insert', 'split') and beats[j].shot.insert is not None \
+                    and (beats[j].shot.insert.key or '').strip() and (beats[j].shot.insert.scene or '').strip():
+                return beats[j].shot.insert
+    return None
 
 
 def fix_script(episode) -> list:
@@ -271,6 +295,9 @@ def fix_script(episode) -> list:
         if sh.reaction_anchor and sh.reaction_anchor.casefold() not in spoken:
             notes.append(f'{b.id}: the reaction was on "{sh.reaction_anchor}", which is not said; no reaction cut')
             sh.reaction_anchor = ''
+    from . import scenecap
+    if scenecap.free(episode):                        # last, so nothing after it adds a painting (user 2026-12-24)
+        notes += scenecap.cap(episode)
     return notes
 
 
