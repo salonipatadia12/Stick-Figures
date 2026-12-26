@@ -20,6 +20,7 @@ from functools import lru_cache
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from .fastfilter import min_filter
 
 NAVY = (24, 24, 46)
 NAVY_DARK = (12, 12, 30)
@@ -101,7 +102,7 @@ def _new():
 def _finish(im: Image.Image) -> Image.Image:
     """Dark outer edge (keeps the warm lines inside only) and a slight painted softness."""
     a = im.getchannel('A')
-    inner = a.filter(ImageFilter.MinFilter(int(0.022 * S) | 1))
+    inner = min_filter(a, int(0.022 * S) | 1)
     ring = ImageChops.subtract(a, inner)
     edge = Image.new('RGBA', im.size, NAVY_DARK + (255,))
     out = im.copy()

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from .fastfilter import max_filter, min_filter
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'legacy/bespoke/character-motion-source/assets/character.png'
@@ -60,7 +61,7 @@ def build_head_plate() -> Image.Image:
     interior = dist < r - 4
     # Anything dark inside the head is a feature or the inner edge of the outline: repaint it.
     dark = (lum < 200) & interior
-    dark = np.asarray(Image.fromarray((dark * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9))) > 0
+    dark = np.asarray(max_filter(Image.fromarray((dark * 255).astype(np.uint8)), 9)) > 0
     valid = interior & ~dark
     filled = _inpaint(rgb, valid, sigma=14)
     filled = _inpaint(filled, valid, sigma=40) * (~valid[..., None]) + filled * valid[..., None]
@@ -225,7 +226,7 @@ def torso_sprite(shade_side: str = 'right') -> Image.Image:
     shade = Image.fromarray((grad * 255 * 0.9).astype(np.uint8))
     body.paste(Image.new('RGBA', im.size, SHADE + (255,)), (0, 0), shade)
     outline = Image.new('RGBA', im.size, NAVY + (255,))
-    inner = mask.filter(ImageFilter.MinFilter(int(0.035 * U) | 1))
+    inner = min_filter(mask, int(0.035 * U) | 1)
     im.paste(outline, (0, 0), mask)
     im.paste(body, (0, 0), inner)
     return im
@@ -310,7 +311,7 @@ def build_torso():
     body[..., 3] = body[..., 3] * m
     sprite = Image.fromarray(np.clip(body, 0, 255).astype(np.uint8), 'RGBA')
     # Navy outline along the new rounded bottom, matching the art's outline weight.
-    edge = mask.filter(ImageFilter.MinFilter(13))
+    edge = min_filter(mask, 13)
     ring = ImageChops.subtract(mask, edge)
     ring = Image.fromarray((np.asarray(ring) * (np.arange(total)[:, None] > total - int(0.42 * ART_D))).astype(np.uint8))
     sprite.paste(Image.new('RGBA', sprite.size, NAVY + (255,)), (0, 0), ring)
@@ -331,7 +332,7 @@ def build_scarf():
     region = np.zeros_like(teal)
     region[box[1]:box[3], box[0]:box[2]] = True
     core = Image.fromarray(((teal & region) * 255).astype(np.uint8))
-    grown = np.asarray(core.filter(ImageFilter.MaxFilter(5))) > 0
+    grown = np.asarray(max_filter(core, 5)) > 0
     dark = src.mean(-1) < 110
     mask = (np.asarray(core) > 0) | (grown & dark & region)
     m = Image.fromarray((mask * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8))

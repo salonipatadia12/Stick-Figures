@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 from .parts import NAVY
+from .fastfilter import max_filter, min_filter
 
 INK_RED = (196, 62, 52)
 PAPER = (250, 243, 226)
@@ -34,7 +35,7 @@ def key_out(path: str, tolerance: int = 26) -> Image.Image:
     for xy in ((im.width - 1, 0), (0, im.height - 1), (im.width - 1, im.height - 1)):
         ImageDraw.floodfill(filled, xy, 128, thresh=0)
     bg = np.asarray(filled) == 128
-    alpha = Image.fromarray(((~bg) * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1.4))
+    alpha = min_filter(Image.fromarray(((~bg) * 255).astype(np.uint8)), 3).filter(ImageFilter.GaussianBlur(1.4))
     out = im.convert('RGBA')
     out.putalpha(alpha)
     box = alpha.point(lambda v: 255 if v > 24 else 0).getbbox()
@@ -311,7 +312,7 @@ def coin_pile(coin: Image.Image, jar: Image.Image, level: float, seed: int = 3) 
         return Image.new('RGBA', (w, h), (0, 0, 0, 0))
     top, bottom = ys.min() + 0.10 * (ys.max() - ys.min()), ys.max() - 0.02 * h
     left, right = xs.min(), xs.max()
-    mask = Image.fromarray((inside * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(int(0.09 * w) | 1))
+    mask = min_filter(Image.fromarray((inside * 255).astype(np.uint8)), int(0.09 * w) | 1)
     pile = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     cs = int(0.27 * (right - left))
     c = coin.resize((cs, max(1, int(cs * 0.5))), Image.LANCZOS)
@@ -457,7 +458,7 @@ def key_colours(path: str, dark_max: int = 115, sat_min: int = 70) -> Image.Imag
     im = Image.open(path).convert('RGB')
     a = np.asarray(im).astype(int)
     keep = (a.mean(-1) < dark_max) | ((a.max(-1) - a.min(-1)) > sat_min)
-    m = Image.fromarray((keep * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
+    m = min_filter(max_filter(Image.fromarray((keep * 255).astype(np.uint8)), 5), 5)
     m = m.filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.GaussianBlur(1.0))
     out = im.convert('RGBA')
     out.putalpha(m)
@@ -484,12 +485,12 @@ def keep_centre(sprite: Image.Image, cut: int = 5) -> Image.Image:
     """Keep only the object connected to the sprite's centre (drops decorative corners, frames, stray marks).
     Thin links (a frame line touching a wing tip) are cut first with a small erosion."""
     a = sprite.getchannel('A').point(lambda v: 255 if v > 100 else 0)
-    thin = a.filter(ImageFilter.MinFilter(cut))
+    thin = min_filter(a, cut)
     seed = (sprite.width // 2, sprite.height // 2)
     m = thin.copy()
     ImageDraw.floodfill(m, seed, 128, thresh=0)
     core = Image.fromarray(((np.asarray(m) == 128) * 255).astype(np.uint8))
-    grown = core.filter(ImageFilter.MaxFilter(cut + 4))
+    grown = max_filter(core, cut + 4)
     alpha = Image.fromarray(np.minimum(np.asarray(grown), np.asarray(sprite.getchannel('A'))))
     out = sprite.copy()
     out.putalpha(alpha)
@@ -587,7 +588,7 @@ def clean_alpha(sprite: Image.Image, solid: int = 100, soft: float = 1.0) -> Ima
     """Drop the faint leftover alpha a keyed backdrop leaves around a see-through object: keep only what lies
     inside the object's solid outline (filled), so it shows no pale box when it is enlarged."""
     a = np.asarray(sprite.getchannel('A'))
-    core = Image.fromarray(((a > solid) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))
+    core = max_filter(Image.fromarray(((a > solid) * 255).astype(np.uint8)), 5)
     filled = core.copy()
     ImageDraw.floodfill(filled, (0, 0), 128)
     inside = np.asarray(filled) != 128

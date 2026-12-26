@@ -28,6 +28,7 @@ from PIL import Image, ImageDraw, ImageFilter
 from . import hands
 from .parts import NAVY, TONGUE
 from .skeleton import GRIPPING, Held, Pose, limb, paste_rotated, rot, segment_path, tube
+from .fastfilter import min_filter
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE_DIR = ROOT / 'styles/cozy/bases'
@@ -180,7 +181,7 @@ def paint_limb(mask: Image.Image, lit: int, width: float) -> Image.Image:
     width = float(width)
     a = np.asarray(mask, np.float32) / 255
     rim_px = max(3, int(round(width * 0.09)))
-    eroded = np.asarray(mask.filter(ImageFilter.MinFilter(2 * rim_px + 1)), np.float32) / 255
+    eroded = np.asarray(min_filter(mask, 2 * rim_px + 1), np.float32) / 255
     rim = np.asarray(Image.fromarray(((a - eroded).clip(0, 1) * 255).astype(np.uint8)).filter(
         ImageFilter.GaussianBlur(rim_px * 0.45)), np.float32) / 255
     shift = int(round(width * 0.28)) * lit
