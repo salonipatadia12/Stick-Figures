@@ -103,7 +103,8 @@ def run_parallel(fn, items: list, workers: int | None = None) -> list:
             return fn(x)
         except Exception as exc:                     # noqa: BLE001 - the caller decides per slot
             return exc
-    workers = workers or (config.claude_code_parallel() if active_route() is not None else 1)
+    workers = workers or (config.claude_code_parallel() if active_route() is not None
+                          else config.ollama_parallel() if config.free_llm() == 'mlx' else 1)
     if len(items) <= 1 or workers == 1:
         return [one(x) for x in items]
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:   # each task keeps the route (contextvars)
@@ -170,11 +171,11 @@ def context_for(system: str, user: str, max_tokens: int, base: int | None = None
     return base if need <= base else max(BIG_CTX, base)
 
 
-def _record(ledger, step, model, detail, usage):
+def _record(ledger, step, model, detail, usage, provider='ollama'):
     if ledger is None:
         return
     with _ledger_lock:
-        ledger.record_free(step, 'ollama', model, detail, usage)
+        ledger.record_free(step, provider, model, detail, usage)
 
 
 def generate(system: str, user: str, json_schema: dict | None = None, max_tokens: int = 8000, *, temperature: float = 0.2,
@@ -191,6 +192,9 @@ def generate(system: str, user: str, json_schema: dict | None = None, max_tokens
     model = model or config.ollama_model()
     if json_schema is not None:
         json_schema = short_why(json_schema)
+    if config.free_llm() == 'mlx':
+        return _mlx(system, user, json_schema, max_tokens, model=model, temperature=temperature, seed=seed,
+                    cache=cache, ledger=ledger, step=step, detail=detail, refresh=refresh)
     ctx = num_ctx or context_for(system, user, max_tokens)
     options = dict(num_ctx=ctx, num_predict=max_tokens, temperature=temperature, seed=seed)
     key = None
@@ -227,6 +231,160 @@ def generate(system: str, user: str, json_schema: dict | None = None, max_tokens
         raise LLMError(f'The {step} answer hit the {max_tokens}-token limit before it finished.')
     if cache is not None and key:
         cache.put_llm(key, dict(text=text, model=model, step=step, usage=usage, created=time.strftime('%Y-%m-%dT%H:%M:%S')))
+    return text
+
+
+# ------------------------------------------------------------------ the MLX server (STICK_FREE_LLM=mlx)
+
+MLX_START_S = 60
+_mlx_start_lock = threading.Lock()
+_mlx_seen = None                  # the host the MLX server answered at
+
+
+def mlx_json_system(system: str, schema: dict) -> str:
+    """The system prompt with the answer's shape: the MLX server has no grammar (Ollama's `format`), so the model is
+    told the schema and its reply is checked (conforms) and tried once more when it does not fit."""
+    return (system + '\n\nReply with ONE JSON object and nothing else (no prose, no code fence). It must match this '
+            'JSON schema; keep every string within its maxLength:\n' + json.dumps(schema, separators=(',', ':')))
+
+
+def parse_json(text: str):
+    """The JSON object in a reply (a code fence or a word before it is ignored); None when there is none."""
+    t = text.strip()
+    a, b = t.find('{'), t.rfind('}')
+    if a < 0 or b <= a:
+        return None
+    try:
+        v = json.loads(t[a:b + 1])
+    except ValueError:
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def conforms(value, schema, path='$') -> list:
+    """What in value breaks schema (types, required, enum, maxItems; a string over maxLength is cut, not refused, as
+    Ollama's grammar would have stopped it), [] when it fits. Only the keywords the pipeline's schemas use."""
+    if not isinstance(schema, dict):
+        return []
+    if 'anyOf' in schema or 'oneOf' in schema:
+        opts = schema.get('anyOf') or schema.get('oneOf')
+        return [] if any(not conforms(value, o, path) for o in opts) else [f'{path}: fits none of its options']
+    t = schema.get('type')
+    types = t if isinstance(t, list) else [t] if t else []
+    kinds = dict(object=dict, array=list, string=str, boolean=bool, integer=int, number=(int, float))
+    if types and not any((k == 'null' and value is None) or (k in kinds and isinstance(value, kinds[k])
+                         and not (k in ('integer', 'number') and isinstance(value, bool))) for k in types):
+        return [f'{path}: expected {"/".join(types)}']
+    if 'enum' in schema and value not in schema['enum']:
+        return [f'{path}: {str(value)[:40]!r} is not one of {schema["enum"]}']
+    errs = []
+    if isinstance(value, dict):
+        for k in schema.get('required', []):
+            if k not in value:
+                errs.append(f'{path}: missing "{k}"')
+        for k, sub in (schema.get('properties') or {}).items():
+            if k in value:
+                if isinstance(sub, dict) and sub.get('type') == 'string' and isinstance(value[k], str) and sub.get('maxLength'):
+                    value[k] = value[k][:int(sub['maxLength'])]
+                errs += conforms(value[k], sub, f'{path}.{k}')
+    if isinstance(value, list):
+        if schema.get('maxItems') is not None and len(value) > int(schema['maxItems']):
+            del value[int(schema['maxItems']):]
+        if schema.get('minItems') is not None and len(value) < int(schema['minItems']):
+            errs.append(f'{path}: fewer than {schema["minItems"]} items')
+        for i, x in enumerate(value):
+            errs += conforms(x, schema.get('items') or {}, f'{path}[{i}]')
+    return errs
+
+
+def _mlx_ensure():
+    """Start the MLX server (pipeline/mlxserve.py in .venvs/mlxlm) when it is not running."""
+    import subprocess
+    global _mlx_seen
+    host = config.mlx_host()
+    if _mlx_seen == host:
+        return                                     # up once: a busy server answers late, it is not down
+
+    def up():
+        import socket
+        try:
+            if _requests().get(f'{host}/health', timeout=15).status_code == 200:
+                return True
+        except Exception:
+            pass
+        try:                                       # listening but slow to answer (busy, or the Mac is swapping)
+            hp = host.split('//', 1)[-1]
+            socket.create_connection((hp.rsplit(':', 1)[0], int(hp.rsplit(':', 1)[1])), timeout=3).close()
+            return True
+        except OSError:
+            return False
+    with _mlx_start_lock:
+        if _mlx_seen == host:
+            return
+        if up():
+            _mlx_seen = host
+            return
+        py = config.ROOT / '.venvs/mlxlm/bin/python'
+        if not py.exists():
+            raise LLMError('STICK_FREE_LLM=mlx needs the MLX environment: python3 -m venv .venvs/mlxlm && '
+                           '.venvs/mlxlm/bin/pip install mlx-lm')
+        port = host.rsplit(':', 1)[-1]
+        (config.ROOT / 'logs').mkdir(exist_ok=True)
+        log = open(config.ROOT / 'logs' / 'mlxserve.log', 'a')
+        subprocess.Popen([str(py), str(config.ROOT / 'pipeline/mlxserve.py'), '--port', port], stdout=log, stderr=log,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+        t0 = time.time()
+        while time.time() - t0 < MLX_START_S:
+            if up():
+                _mlx_seen = host
+                return
+            time.sleep(0.5)
+        raise LLMError(f'the MLX server did not start at {host} (see logs/mlxserve.log)')
+
+
+def _mlx(system, user, json_schema, max_tokens, *, model, temperature, seed, cache, ledger, step, detail, refresh):
+    repo = config.mlx_repo(model)
+    sys_text = mlx_json_system(system, json_schema) if json_schema is not None else system
+    key = None
+    if cache is not None:
+        from .cache import prompt_hash
+        key = prompt_hash('mlx', repo, sys_text, user, json_schema, dict(max_tokens=max_tokens, temperature=temperature, seed=seed))
+        hit = None if refresh else cache.get_llm(key)
+        if hit is not None:
+            return hit['text']
+    _mlx_ensure()
+    host = config.mlx_host()
+    text, usage, problems = '', {}, []
+    for attempt in range(2):
+        item = dict(system=sys_text, user=user if attempt == 0 else user + '\n\n(Your last reply did not fit the schema: '
+                    + '; '.join(problems[:3]) + '. Reply with the JSON object only.)', max_tokens=max_tokens,
+                    temperature=temperature if attempt == 0 else max(0.3, temperature), seed=seed + attempt)
+        t0 = time.time()
+        try:
+            r = _requests().post(f'{host}/generate', json=dict(model=repo, items=[item]), timeout=REQUEST_TIMEOUT_S)
+        except Exception as exc:
+            raise LLMError(f'the MLX server is not reachable at {host} ({exc.__class__.__name__})') from None
+        if r.status_code != 200:
+            raise LLMError(f'the MLX server returned HTTP {r.status_code}: {r.text[:300]}')
+        got = r.json()['results'][0]
+        usage = dict(input=got['input'], output=got['output'], seconds=round(time.time() - t0, 2), batch_seconds=got['seconds'],
+                     done_reason=got['done_reason'])
+        _record(ledger, step, model, detail, usage, provider='mlx')
+        text = got['text']
+        if json_schema is None:
+            break
+        obj = parse_json(text)
+        problems = ['no JSON object'] if obj is None else conforms(obj, json_schema)
+        if not problems:
+            text = json.dumps(obj, ensure_ascii=False)
+            break
+    else:
+        raise LLMError(f'The {step} answer did not fit its schema twice ({"; ".join(problems[:3])}).')
+    if json_schema is None and usage.get('done_reason') == 'length':
+        raise LLMError(f'The {step} answer hit the {max_tokens}-token limit before it finished.')
+    if cache is not None and key:
+        cache.put_llm(key, dict(text=text, model=repo, provider='mlx', step=step, usage=usage,
+                                created=time.strftime('%Y-%m-%dT%H:%M:%S')))
     return text
 
 
@@ -280,6 +438,11 @@ def unload(model: str | None = None) -> bool:
     """Free the model's memory now (keep_alive=0), e.g. before FLUX paints. True when Ollama confirmed."""
     if config.script_provider() == 'anthropic':
         return False
+    if config.free_llm() == 'mlx':
+        try:
+            return _requests().post(f'{config.mlx_host()}/unload', json={}, timeout=30).status_code == 200
+        except Exception:
+            return False
     try:
         r = _requests().post(f'{config.ollama_host()}/api/generate', json=dict(model=model or config.ollama_model(),
                                                                              keep_alive=0), timeout=30)

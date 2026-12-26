@@ -33,9 +33,15 @@ class Recorded(Exception):
 def many(questions: list, *, cache=None, ledger=None, step='fact-check', detail='', temperature=0.0, seed=7,
          max_tokens=4000) -> list:
     """[(system, user, schema)] -> [answer dict, or None when there is none], one call per MAX_PER_CALL questions."""
-    from . import llm
+    from . import config, llm
     if not questions:
         return []
+    if config.free_llm() == 'mlx' and llm.active_route() is None:
+        # the MLX server batches the questions themselves: each keeps its own prompt, as asked one at a time
+        got = llm.generate_batch([dict(system=s, user=u, json_schema=sc, max_tokens=min(max_tokens, 600), cache=cache, ledger=ledger,
+                                       step=step, detail=detail or step, temperature=temperature, seed=seed)
+                                  for s, u, sc in questions], as_json=True)
+        return [g if isinstance(g, dict) else None for g in got]
     chunks = [questions[k:k + MAX_PER_CALL] for k in range(0, len(questions), MAX_PER_CALL)]
 
     def one(chunk):
@@ -70,7 +76,8 @@ def asker(cache=None, ledger=None, step='fact-check', detail='', max_tokens=500,
 def on(ask) -> bool:
     """True when this ask's questions go out together: the Claude Code route, and an ask that can batch."""
     from . import llm
-    return getattr(ask, 'many', None) is not None and llm.active_route() is not None
+    from . import config
+    return getattr(ask, 'many', None) is not None and (llm.active_route() is not None or config.free_llm() == 'mlx')
 
 
 class Memo:

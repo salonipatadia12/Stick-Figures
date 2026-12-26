@@ -104,8 +104,35 @@ def ollama_num_ctx() -> int:
 
 
 def ollama_parallel() -> int:
-    """Concurrent model calls (per-beat details, fact extraction). Ollama queues what its server cannot run at once."""
+    """Concurrent model calls (per-beat details, fact extraction). Ollama queues what its server cannot run at once;
+    the MLX server (free_llm() == 'mlx') answers calls that arrive together in one batch."""
+    if free_llm() == 'mlx':
+        return max(1, min(24, int(os.getenv('MLX_PARALLEL', '16'))))
     return max(1, min(4, int(os.getenv('OLLAMA_PARALLEL', '1'))))   # the Ollama server runs one at a time (user 2026-11-11)
+
+
+# the free path's text models on the MLX server (pipeline/mlxserve.py): the same Qwen3.5 models as on Ollama, 4-bit
+MLX_MODELS = {'qwen3.5:9b': 'mlx-community/Qwen3.5-9B-4bit', 'qwen3.5:4b': 'mlx-community/Qwen3.5-4B-MLX-4bit'}
+DEFAULT_MLX_HOST = 'http://127.0.0.1:11436'
+
+
+def free_llm() -> str:
+    """Which local server answers the free path's text calls: 'ollama' or 'mlx' (STICK_FREE_LLM). Embeddings stay on
+    Ollama either way."""
+    return 'mlx' if os.getenv('STICK_FREE_LLM', 'ollama').strip().lower() == 'mlx' else 'ollama'
+
+
+def mlx_host() -> str:
+    return (os.getenv('MLX_HOST', '').strip() or DEFAULT_MLX_HOST).rstrip('/')
+
+
+def mlx_repo(model: str) -> str:
+    """The MLX build of an Ollama model name (an "org/name" is taken as it is)."""
+    if '/' in model:
+        return model
+    if model not in MLX_MODELS:
+        raise ValueError(f'no MLX build is known for {model}; add it to config.MLX_MODELS')
+    return MLX_MODELS[model]
 
 
 def ollama_think() -> bool:
