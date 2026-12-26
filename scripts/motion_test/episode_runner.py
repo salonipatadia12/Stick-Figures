@@ -330,6 +330,23 @@ class Runner:
         cap = getattr(importlib.import_module(self.beats_name), 'MAX_SFX', None)     # compose_beats: at most 6 per video
         return sorted(events)[:cap] if cap else events
 
+    MUX_BITRATES = ('192k', '256k', '320k')
+
+    def mux(self, video: Path, audio: Path, final: Path, duration: float) -> str:
+        """The video with its mastered audio as AAC. ffmpeg's AAC encoder can overshoot the peak on some mixes at
+        192k (goosebumps, 2026-12-25: master -3.3 dBTP, the 192k AAC +1.6, the 256k -3.2), so on the free path the
+        result is measured and encoded again at a higher bitrate while its true peak is over the QA ceiling.
+        Returns the bitrate used."""
+        rates = self.MUX_BITRATES if self.free else self.MUX_BITRATES[:1]
+        for rate in rates:
+            subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(video), '-i', str(audio), '-map', '0:v', '-map', '1:a',
+                            '-c:v', 'copy', '-c:a', 'aac', '-b:a', rate, '-ar', '48000', '-ac', '2', '-t', f'{duration:.3f}',
+                            '-movflags', '+faststart', str(final)], check=True)
+            if rate == rates[-1] or sfx.loudness(final)['true_peak_dbtp'] <= -1.0:
+                return rate
+            print(f'audio peak over -1 dBTP at {rate}: encoding again', flush=True)
+        return rates[-1]
+
     def build_audio(self, tl, voice, events, music: bool = False) -> Path:
         clips = []
         for b in tl['beats']:
@@ -409,9 +426,7 @@ class Runner:
         events = self.shot_events(plan, tl)
         audio = self.build_audio(tl, args.voice, events, music=args.music)
         final = self.out / f'{self.slug}.mp4'
-        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', str(video), '-i', str(audio), '-map', '0:v', '-map', '1:a',
-                        '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2', '-t', f"{tl['duration']:.3f}",
-                        '-movflags', '+faststart', str(final)], check=True)
+        self.mux(video, audio, final, tl['duration'])
         (self.out / f'{self.slug}.srt').write_text(C.srt(lines))
         caption_boxes, text_sizes = [], []
         for p in clips:

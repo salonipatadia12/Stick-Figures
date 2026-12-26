@@ -210,5 +210,34 @@ class VoiceCheckedBeforeTheRender(unittest.TestCase):
         self.assertGreater(repair.MAX_ROUNDS, repair.RENDER_ROUNDS)   # the voice gets the escalation, in seconds
 
 
+class AudioPeakAfterTheEncode(unittest.TestCase):
+    """The AAC encode can push a clean master over the true-peak ceiling: the free mux measures it and tries again."""
+
+    def mux(self, free, peaks):
+        import subprocess
+        import sys
+        from pathlib import Path
+        from pipeline import config, sfx
+        sys.path.insert(0, str(config.ROOT / 'scripts/motion_test'))
+        import episode_runner
+        r = episode_runner.Runner.__new__(episode_runner.Runner)
+        rates = []
+        run = lambda argv, check: rates.append(argv[argv.index('-b:a') + 1])
+        with mock.patch.object(episode_runner.Runner, 'free', new_callable=mock.PropertyMock, return_value=free), \
+                mock.patch.object(subprocess, 'run', side_effect=run), \
+                mock.patch.object(sfx, 'loudness', side_effect=[dict(true_peak_dbtp=p) for p in peaks]):
+            used = r.mux(Path('v.mp4'), Path('a.wav'), Path('f.mp4'), 30.0)
+        return used, rates
+
+    def test_a_peak_over_the_ceiling_is_encoded_again_at_a_higher_bitrate(self):
+        self.assertEqual(self.mux(True, [1.6, -3.2]), ('256k', ['192k', '256k']))
+
+    def test_a_clean_encode_is_kept(self):
+        self.assertEqual(self.mux(True, [-3.2]), ('192k', ['192k']))
+
+    def test_the_paid_path_encodes_once_as_before(self):
+        self.assertEqual(self.mux(False, []), ('192k', ['192k']))
+
+
 if __name__ == '__main__':
     unittest.main()
